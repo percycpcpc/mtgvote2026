@@ -37,12 +37,19 @@ export function serializeEntry(
     _count?: { comments: number };
   }
 ): EntryDTO {
+  const imageUrl = (e.imageUrl || e.displayImageUrl || e.artCropUrl || "").trim();
+  const artCropUrl = (e.artCropUrl || imageUrl).trim();
+  // Dual-read: prefer WebP/high-res `displayImageUrl`; gracefully fall back to `imageUrl` on legacy rows
+  const displayImageUrl = (e.displayImageUrl || imageUrl).trim();
+
   return {
     id: e.id,
     scryfallId: e.scryfallId,
     commanderName: e.commanderName,
-    imageUrl: e.imageUrl,
-    artCropUrl: e.artCropUrl,
+    imageUrl,
+    artCropUrl,
+    displayImageUrl,
+    artRefreshedAt: e.artRefreshedAt ? e.artRefreshedAt.toISOString() : null,
     setCode: e.setCode,
     colors: e.colors,
     deckName: e.deckName,

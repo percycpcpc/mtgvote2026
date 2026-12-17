@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { DECK_COMMENT_KIND_META, formatRelativeCommentTime } from "@/lib/comments";
+import { handleScryfallImageError, isDeprecatedScryfallUrl } from "@/lib/scryfall-urls";
 import type {
   AdminDeckCommentDTO,
   AwardDTO,
@@ -72,6 +73,7 @@ export function AdminVaultClient() {
   const [savingEntry, setSavingEntry] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [purgingDemo, setPurgingDemo] = useState(false);
+  const [refreshingArt, setRefreshingArt] = useState(false);
 
   const [resetInput, setResetInput] = useState("");
   const [resettingVotes, setResettingVotes] = useState(false);
@@ -334,6 +336,40 @@ export function AdminVaultClient() {
     }
   };
 
+  const handleRefreshArt = async () => {
+    setRefreshingArt(true);
+    try {
+      const res = await fetch("/api/admin/refresh-art", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: false }),
+      });
+      const json = (await res.json()) as {
+        refreshed?: number;
+        skipped?: number;
+        failed?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        addToast(json.error || "Unable to refresh Scryfall art.", "error");
+        return;
+      }
+      await refreshBootstrap();
+      const refreshed = json.refreshed ?? 0;
+      const skipped = json.skipped ?? 0;
+      const failed = json.failed ?? 0;
+      addToast(
+        `Refreshed ${refreshed} ${refreshed === 1 ? "entry" : "entries"} (${skipped} already current${failed > 0 ? `, ${failed} failed` : ""}).`,
+        failed > 0 ? "info" : "success",
+        "Scryfall Art Refresh"
+      );
+    } catch {
+      addToast("Network error while refreshing Scryfall art.", "error");
+    } finally {
+      setRefreshingArt(false);
+    }
+  };
+
   const handlePurgeDemo = async () => {
     setPurgingDemo(true);
     try {
@@ -381,6 +417,13 @@ export function AdminVaultClient() {
   const members = bootstrap?.members ?? [];
   const entries = bootstrap?.entries ?? [];
   const hasDemoEntries = entries.some((e) => e.isDemo);
+  const staleArtCount = entries.filter(
+    (e) =>
+      !e.artRefreshedAt ||
+      !e.displayImageUrl ||
+      isDeprecatedScryfallUrl(e.imageUrl) ||
+      isDeprecatedScryfallUrl(e.artCropUrl)
+  ).length;
 
   return (
     <div>
@@ -833,16 +876,32 @@ export function AdminVaultClient() {
                   </p>
                 </div>
 
-                {hasDemoEntries && (
-                  <button
-                    type="button"
-                    disabled={purgingDemo}
-                    onClick={() => void handlePurgeDemo()}
-                    className="bb-btn-danger"
-                  >
-                    {purgingDemo ? "PURGING..." : "PURGE DEMO ENTRIES"}
-                  </button>
-                )}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {entries.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={refreshingArt}
+                      onClick={() => void handleRefreshArt()}
+                      className="bb-btn-secondary"
+                    >
+                      {refreshingArt
+                        ? "REFRESHING ART..."
+                        : staleArtCount > 0
+                          ? `REFRESH SCRYFALL ART (${staleArtCount})`
+                          : "REFRESH SCRYFALL ART"}
+                    </button>
+                  )}
+                  {hasDemoEntries && (
+                    <button
+                      type="button"
+                      disabled={purgingDemo}
+                      onClick={() => void handlePurgeDemo()}
+                      className="bb-btn-danger"
+                    >
+                      {purgingDemo ? "PURGING..." : "PURGE DEMO ENTRIES"}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {entries.length === 0 ? (
@@ -875,6 +934,13 @@ export function AdminVaultClient() {
                             <img
                               src={entry.artCropUrl}
                               alt=""
+                              onError={(e) =>
+                                handleScryfallImageError(
+                                  e.currentTarget,
+                                  "art",
+                                  entry.imageUrl
+                                )
+                              }
                               style={{
                                 width: 42,
                                 height: 42,

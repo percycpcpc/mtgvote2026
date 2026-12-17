@@ -3261,11 +3261,29 @@ button:disabled {
 }
 
 .vote-card-art-wrap {
+  position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 16 / 10;
   background-color: var(--bb-surface-deep);
   overflow: hidden;
+}
+
+.vote-card-art-credit {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--bb-ink-muted);
+  opacity: 0.82;
+}
+
+.scryfall-art-credit {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--bb-ink-muted);
+  text-align: center;
 }
 
 .vote-card-art {

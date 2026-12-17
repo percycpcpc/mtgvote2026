@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { ManaPipBadges } from "./Ornaments";
 
 interface CommanderCard3DProps {
@@ -57,6 +58,7 @@ export function CommanderCard3D({
           src={artCropUrl}
           alt={commanderName}
           loading="lazy"
+          onError={(e) => handleScryfallImageError(e.currentTarget, "art")}
           style={{
             position: "absolute",
             inset: 0,
@@ -133,6 +135,21 @@ export function CommanderCard3D({
           >
             {commanderName}
           </div>
+          {!compact && (
+            <div
+              style={{
+                marginTop: 2,
+                fontSize: "0.56rem",
+                lineHeight: 1.15,
+                color: "var(--bb-ink-muted)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Art: Scryfall / WotC
+            </div>
+          )}
         </div>
       </div>
     </div>

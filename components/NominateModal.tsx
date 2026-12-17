@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { EntryDTO, MemberDTO, ScryfallSuggestion } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { ManaPipBadges } from "./Ornaments";
 
@@ -41,6 +42,7 @@ export function NominateModal({
     const trimmed = query.trim();
     if (trimmed.length < 2 || (selectedCard && selectedCard.name === trimmed)) {
       setSuggestions([]);
+      setSearching(false);
       return;
     }
 
@@ -62,7 +64,7 @@ export function NominateModal({
       } finally {
         setSearching(false);
       }
-    }, 240);
+    }, 400);
 
     return () => {
       window.clearTimeout(timer);
@@ -272,6 +274,9 @@ export function NominateModal({
                           <img
                             src={s.artCropUrl}
                             alt=""
+                            onError={(e) =>
+                              handleScryfallImageError(e.currentTarget, "art", s.imageUrl)
+                            }
                             style={{
                               width: 44,
                               height: 34,

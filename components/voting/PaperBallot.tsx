@@ -11,6 +11,7 @@ import {
   type BallotSlotKey,
 } from "@/lib/voting-helpers";
 import type { BallotRanks, EntryDTO, MemberDTO } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { UnsealBallotPopover } from "./UnsealBallotPopover";
 
 interface PaperBallotProps {
@@ -299,6 +300,13 @@ export function PaperBallot({
                           src={item.artCropUrl}
                           alt=""
                           className="paper-slot-thumb"
+                          onError={(e) =>
+                            handleScryfallImageError(
+                              e.currentTarget,
+                              "art",
+                              item.imageUrl
+                            )
+                          }
                         />
                         <div className="paper-slot-identity">
                           <span className="paper-slot-name">

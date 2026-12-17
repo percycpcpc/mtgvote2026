@@ -19,6 +19,8 @@ export interface EntryDTO {
   commanderName: string;
   imageUrl: string;
   artCropUrl: string;
+  displayImageUrl?: string | null;
+  artRefreshedAt?: string | null;
   setCode: string;
   colors: string[];
   deckName: string;
@@ -142,6 +144,7 @@ export interface AwardTotalsDTO {
     commanderName: string;
     deckName: string;
     artCropUrl: string;
+    displayImageUrl?: string | null;
     ownerName: string;
     ownerColor: string;
     totalScore: number;
@@ -205,6 +208,7 @@ export interface ScryfallSuggestion {
   name: string;
   artCropUrl: string;
   imageUrl: string;
+  displayImageUrl?: string;
   setCode: string;
   colors: string[];
   typeLine: string;

@@ -35,8 +35,8 @@ export function GalaFooter() {
               ⚄ THE 2026 JANKIES • BRACKET BATTLE
             </div>
             <p style={{ margin: 0, lineHeight: 1.45 }}>
-              Card art and Oracle data courtesy of Scryfall. Open voting, no deadline —
-              friendship warranty void upon Turn 1 Sol Ring.
+              Card art and Oracle data courtesy of Scryfall / Wizards of the Coast. Open
+              voting, no deadline — friendship warranty void upon Turn 1 Sol Ring.
             </p>
           </div>
 

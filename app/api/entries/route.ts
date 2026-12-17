@@ -88,6 +88,8 @@ export async function POST(request: NextRequest) {
         commanderName: resolved.commanderName,
         imageUrl: resolved.imageUrl,
         artCropUrl: resolved.artCropUrl,
+        displayImageUrl: resolved.displayImageUrl ?? null,
+        artRefreshedAt: new Date(),
         setCode: resolved.setCode,
         colors: resolved.colors,
         deckName,

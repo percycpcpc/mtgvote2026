@@ -7,6 +7,7 @@ import { CommanderCard3D } from "./CommanderCard3D";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { DecoDivider, SealedEnvelopeState } from "./Ornaments";
 import { dedupeDispatchEvents, describeVoteEvent } from "@/lib/events";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { formatDeckDisplayName } from "@/lib/voting-helpers";
 
 function formatRelativeTime(iso: string): string {
@@ -229,7 +230,17 @@ export function LobbyClient() {
                     }}
                     aria-label={`Inspect ${vsLeft.commanderName} piloted by ${vsLeft.owner.name}`}
                   >
-                    <img src={vsLeft.artCropUrl} alt={vsLeft.commanderName} />
+                    <img
+                      src={vsLeft.artCropUrl}
+                      alt={vsLeft.commanderName}
+                      onError={(e) =>
+                        handleScryfallImageError(
+                          e.currentTarget,
+                          "art",
+                          vsLeft.imageUrl
+                        )
+                      }
+                    />
                     <figcaption>
                       {vsLeft.owner.name} • {shortCommander(vsLeft.commanderName)}
                     </figcaption>
@@ -267,7 +278,17 @@ export function LobbyClient() {
                     }}
                     aria-label={`Inspect ${vsRight.commanderName} piloted by ${vsRight.owner.name}`}
                   >
-                    <img src={vsRight.artCropUrl} alt={vsRight.commanderName} />
+                    <img
+                      src={vsRight.artCropUrl}
+                      alt={vsRight.commanderName}
+                      onError={(e) =>
+                        handleScryfallImageError(
+                          e.currentTarget,
+                          "art",
+                          vsRight.imageUrl
+                        )
+                      }
+                    />
                     <figcaption>
                       {vsRight.owner.name} • {shortCommander(vsRight.commanderName)}
                     </figcaption>
@@ -298,6 +319,11 @@ export function LobbyClient() {
                   VS
                 </span>
               </div>
+              {(vsLeft || vsRight) && (
+                <div className="scryfall-art-credit" style={{ marginTop: 8 }}>
+                  Art: Scryfall / WotC · Tap card to inspect
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -393,6 +419,13 @@ export function LobbyClient() {
                               alt=""
                               loading="lazy"
                               className="bb-award-leader-thumb"
+                              onError={(e) =>
+                                handleScryfallImageError(
+                                  e.currentTarget,
+                                  "art",
+                                  leader.displayImageUrl
+                                )
+                              }
                             />
                             <div style={{ minWidth: 0 }}>
                               <div className="bb-award-leader-name">

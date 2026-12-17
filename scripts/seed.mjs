@@ -67,9 +67,11 @@ export const DEMO_COMMANDERS = [
     scryfallId: "14dc88ee-bba9-4625-af0d-89f3762a0ead",
     commanderName: "Tergrid, God of Fright // Tergrid's Lantern",
     imageUrl:
-      "https://cards.scryfall.io/normal/front/1/4/14dc88ee-bba9-4625-af0d-89f3762a0ead.jpg?1783928244",
+      "https://cards.scryfall.io/grid/front/1/4/14dc88ee-bba9-4625-af0d-89f3762a0ead.webp?1783928244",
     artCropUrl:
-      "https://cards.scryfall.io/art_crop/front/1/4/14dc88ee-bba9-4625-af0d-89f3762a0ead.jpg?1783928244",
+      "https://cards.scryfall.io/art/front/1/4/14dc88ee-bba9-4625-af0d-89f3762a0ead.webp?1783928244",
+    displayImageUrl:
+      "https://cards.scryfall.io/display/front/1/4/14dc88ee-bba9-4625-af0d-89f3762a0ead.webp?1783928244",
     setCode: "khm",
     colors: ["B"],
     deckName: "Our Deck, Comrade",
@@ -79,9 +81,11 @@ export const DEMO_COMMANDERS = [
     scryfallId: "d0d33d52-3d28-4635-b985-51e126289259",
     commanderName: "Atraxa, Praetors' Voice",
     imageUrl:
-      "https://cards.scryfall.io/normal/front/d/0/d0d33d52-3d28-4635-b985-51e126289259.jpg?1783930136",
+      "https://cards.scryfall.io/grid/front/d/0/d0d33d52-3d28-4635-b985-51e126289259.webp?1783930136",
     artCropUrl:
-      "https://cards.scryfall.io/art_crop/front/d/0/d0d33d52-3d28-4635-b985-51e126289259.jpg?1783930136",
+      "https://cards.scryfall.io/art/front/d/0/d0d33d52-3d28-4635-b985-51e126289259.webp?1783930136",
+    displayImageUrl:
+      "https://cards.scryfall.io/display/front/d/0/d0d33d52-3d28-4635-b985-51e126289259.webp?1783930136",
     setCode: "2xm",
     colors: ["B", "G", "U", "W"],
     deckName: "Totally Fair Proliferate",
@@ -91,9 +95,11 @@ export const DEMO_COMMANDERS = [
     scryfallId: "10d42b35-844f-4a64-9981-c6118d45e826",
     commanderName: "The Ur-Dragon",
     imageUrl:
-      "https://cards.scryfall.io/normal/front/1/0/10d42b35-844f-4a64-9981-c6118d45e826.jpg?1783915607",
+      "https://cards.scryfall.io/grid/front/1/0/10d42b35-844f-4a64-9981-c6118d45e826.webp?1783915607",
     artCropUrl:
-      "https://cards.scryfall.io/art_crop/front/1/0/10d42b35-844f-4a64-9981-c6118d45e826.jpg?1783915607",
+      "https://cards.scryfall.io/art/front/1/0/10d42b35-844f-4a64-9981-c6118d45e826.webp?1783915607",
+    displayImageUrl:
+      "https://cards.scryfall.io/display/front/1/0/10d42b35-844f-4a64-9981-c6118d45e826.webp?1783915607",
     setCode: "cmm",
     colors: ["B", "G", "R", "U", "W"],
     deckName: "Five-Color Mortgage Payment",
@@ -103,9 +109,11 @@ export const DEMO_COMMANDERS = [
     scryfallId: "d67be074-cdd4-41d9-ac89-0a0456c4e4b2",
     commanderName: "Sheoldred, the Apocalypse",
     imageUrl:
-      "https://cards.scryfall.io/normal/front/d/6/d67be074-cdd4-41d9-ac89-0a0456c4e4b2.jpg?1783921327",
+      "https://cards.scryfall.io/grid/front/d/6/d67be074-cdd4-41d9-ac89-0a0456c4e4b2.webp?1783921327",
     artCropUrl:
-      "https://cards.scryfall.io/art_crop/front/d/6/d67be074-cdd4-41d9-ac89-0a0456c4e4b2.jpg?1783921327",
+      "https://cards.scryfall.io/art/front/d/6/d67be074-cdd4-41d9-ac89-0a0456c4e4b2.webp?1783921327",
+    displayImageUrl:
+      "https://cards.scryfall.io/display/front/d/6/d67be074-cdd4-41d9-ac89-0a0456c4e4b2.webp?1783921327",
     setCode: "dmu",
     colors: ["B"],
     deckName: "Taxed for Drawing Cards",
@@ -119,9 +127,12 @@ export async function seedAwardsIfEmpty() {
     console.log(`[seed] Awards already present (${count}); skipping award seed.`);
     return false;
   }
-  await prisma.award.createMany({ data: SEEDED_AWARDS });
-  console.log(`[seed] Inserted ${SEEDED_AWARDS.length} official Jankies awards.`);
-  return true;
+  const result = await prisma.award.createMany({
+    data: SEEDED_AWARDS,
+    skipDuplicates: true,
+  });
+  console.log(`[seed] Inserted ${result.count} official Jankies awards.`);
+  return result.count > 0;
 }
 
 export async function seedDemoRoster(force = false) {
@@ -137,19 +148,17 @@ export async function seedDemoRoster(force = false) {
     return;
   }
 
-  let demoMember = await prisma.member.findFirst({
+  const demoMember = await prisma.member.upsert({
     where: { name: "Demo Guest" },
+    update: {},
+    create: {
+      name: "Demo Guest",
+      color: "#f2d675",
+    },
   });
-  if (!demoMember) {
-    demoMember = await prisma.member.create({
-      data: {
-        name: "Demo Guest",
-        color: "#f2d675",
-      },
-    });
-  }
 
   let inserted = 0;
+  const refreshedAt = new Date();
   for (const card of DEMO_COMMANDERS) {
     const exists = await prisma.entry.findFirst({
       where: {
@@ -162,6 +171,7 @@ export async function seedDemoRoster(force = false) {
     await prisma.entry.create({
       data: {
         ...card,
+        artRefreshedAt: refreshedAt,
         ownerId: demoMember.id,
         submittedById: demoMember.id,
         isDemo: true,

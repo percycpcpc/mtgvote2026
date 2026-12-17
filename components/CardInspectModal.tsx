@@ -14,6 +14,7 @@ import type {
   EntryDTO,
   OverallStandingDTO,
 } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { useGala } from "./GalaContext";
 import { DecoDivider, ManaPipBadges } from "./Ornaments";
 
@@ -463,10 +464,25 @@ export function CardInspectModal({
 
             {/* Dossier Grid */}
             <div className="card-inspect-grid">
-              <div style={{ display: "flex", justifyContent: "center" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
                 <img
-                  src={entry.imageUrl}
+                  key={entry.id}
+                  src={entry.displayImageUrl || entry.imageUrl}
                   alt={entry.commanderName}
+                  onError={(e) =>
+                    handleScryfallImageError(
+                      e.currentTarget,
+                      "display",
+                      entry.imageUrl
+                    )
+                  }
                   style={{
                     width: "min(278px, 100%)",
                     borderRadius: 6,
@@ -474,6 +490,9 @@ export function CardInspectModal({
                     boxShadow: "4px 4px 0 var(--bb-pink)",
                   }}
                 />
+                <div className="scryfall-art-credit">
+                  Card image &amp; artist credit: Scryfall / WotC
+                </div>
               </div>
 
               <div style={{ minWidth: 0 }}>

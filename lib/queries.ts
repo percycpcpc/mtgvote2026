@@ -109,6 +109,7 @@ export async function getBootstrapData(
             commanderName: top.entry.commanderName,
             deckName: top.entry.deckName,
             artCropUrl: top.entry.artCropUrl,
+            displayImageUrl: top.entry.displayImageUrl ?? top.entry.imageUrl,
             ownerName: top.owner.name,
             ownerColor: top.owner.color,
             totalScore: top.totalScore,

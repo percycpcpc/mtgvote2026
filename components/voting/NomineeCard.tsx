@@ -7,6 +7,7 @@ import {
   rankLabel,
 } from "@/lib/voting-helpers";
 import type { AwardStandingDTO, EntryDTO } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 
 interface NomineeCardProps {
   entry: EntryDTO;
@@ -70,6 +71,9 @@ export function NomineeCard({
             alt={entry.commanderName}
             loading="lazy"
             className="vote-card-art"
+            onError={(e) =>
+              handleScryfallImageError(e.currentTarget, "art", entry.imageUrl)
+            }
           />
         </span>
 
@@ -96,6 +100,7 @@ export function NomineeCard({
           {showCommander && (
             <span className="vote-card-commander">{entry.commanderName}</span>
           )}
+          <span className="vote-card-art-credit">Art: Scryfall / WotC</span>
         </span>
 
         <span
@@ -151,7 +156,8 @@ export function NomineeCard({
           <button
             type="button"
             className="vote-card-meta-btn"
-            aria-label={`Inspect ${displayName}`}
+            aria-label={`Inspect full card for ${displayName}`}
+            title="View full card, artist credit & Table Talk"
             onClick={() => onInspect(entry)}
           >
             Inspect

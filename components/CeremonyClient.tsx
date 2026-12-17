@@ -9,6 +9,7 @@ import type {
   EntryDTO,
   OverallStandingDTO,
 } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { useGala } from "./GalaContext";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
@@ -451,7 +452,7 @@ export function CeremonyClient() {
                 LIVE SCOREBOARD
               </h2>
               <p style={{ margin: "4px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
-                Tie-breaks: podium points first, then Table Salt upvotes, then earliest nomination.
+                Tie-breaks: podium points first, then Table Salt upvotes, then earliest nomination. Art: Scryfall / WotC — tap any card to view full card.
               </p>
             </div>
 
@@ -519,6 +520,13 @@ export function CeremonyClient() {
                               <img
                                 src={s.entry.artCropUrl}
                                 alt=""
+                                onError={(e) =>
+                                  handleScryfallImageError(
+                                    e.currentTarget,
+                                    "art",
+                                    s.entry.imageUrl
+                                  )
+                                }
                                 style={{
                                   width: 38,
                                   height: 38,

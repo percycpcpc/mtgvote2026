@@ -3,6 +3,7 @@
 import React from "react";
 import { formatDeckDisplayName } from "@/lib/voting-helpers";
 import type { AwardStandingDTO, EntryDTO } from "@/lib/types";
+import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { CommanderCard3D } from "../CommanderCard3D";
 import { SealedMoreNote, SteppedMeter } from "../Ornaments";
 
@@ -34,7 +35,7 @@ export function RevealedStandingsPanel({
           REVEALED STANDINGS ({standings.length})
         </h2>
         <span className="vote-standings-sub">
-          Only decks with {revealThreshold}+ distinct voters appear here.
+          Only decks with {revealThreshold}+ distinct voters appear here. Art: Scryfall / WotC — tap any card to view full card.
         </span>
       </div>
 
@@ -94,6 +95,13 @@ export function RevealedStandingsPanel({
                         <img
                           src={s.entry.artCropUrl}
                           alt=""
+                          onError={(e) =>
+                            handleScryfallImageError(
+                              e.currentTarget,
+                              "art",
+                              s.entry.imageUrl
+                            )
+                          }
                           style={{
                             width: 34,
                             height: 34,

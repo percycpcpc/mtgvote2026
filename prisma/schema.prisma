@@ -31,27 +31,30 @@ model Award {
 }
 
 model Entry {
-  id            String   @id @default(uuid())
-  scryfallId    String
-  commanderName String
-  imageUrl      String
-  artCropUrl    String
-  setCode       String
-  colors        String[]
-  deckName      String   @default("")
-  tagline       String   @default("")
-  ownerId       String
-  submittedById String
-  isDemo        Boolean  @default(false)
-  createdAt     DateTime @default(now())
+  id              String    @id @default(uuid())
+  scryfallId      String
+  commanderName   String
+  imageUrl        String
+  artCropUrl      String
+  displayImageUrl String?
+  artRefreshedAt  DateTime?
+  setCode         String
+  colors          String[]
+  deckName        String    @default("")
+  tagline         String    @default("")
+  ownerId         String
+  submittedById   String
+  isDemo          Boolean   @default(false)
+  createdAt       DateTime  @default(now())
 
-  owner       Member   @relation("EntryOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  submittedBy Member   @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
+  owner       Member        @relation("EntryOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  submittedBy Member        @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
   ballots     Ballot[]
   upvotes     Upvote[]
   comments    DeckComment[]
 
   @@index([ownerId])
+  @@index([scryfallId])
 }
 
 model Ballot {
@@ -71,6 +74,7 @@ model Ballot {
   @@unique([awardId, memberId, entryId])
   @@index([awardId])
   @@index([memberId])
+  @@index([awardId, memberId])
 }
 
 model Upvote {
@@ -86,6 +90,7 @@ model Upvote {
 
   @@unique([awardId, entryId, memberId])
   @@index([awardId])
+  @@index([memberId])
 }
 
 model VoteEvent {
