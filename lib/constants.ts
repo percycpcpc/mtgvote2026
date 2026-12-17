@@ -1,14 +1,14 @@
 export const MEMBER_PALETTE = [
-  "#f2d675", // Champagne Gold
-  "#e11d48", // Velvet Crimson
-  "#34d399", // Holly Emerald
-  "#60a5fa", // Sapphire Foil
-  "#c084fc", // Mythic Amethyst
-  "#fb923c", // Copper Chalice
-  "#f472b6", // Rose Champagne
-  "#2dd4bf", // Aether Teal
+  "#39ecff", // Electric Cyan
+  "#c0fc49", // Arcade Lime
+  "#ff64ac", // Hot Pink
   "#fbbf24", // Sol Ring Amber
-  "#cbd5e1", // Platinum Silver
+  "#a78bfa", // Arcane Violet
+  "#fb923c", // Burn Orange
+  "#34d399", // Emerald Ramp
+  "#60a5fa", // Counterspell Blue
+  "#f472b6", // Rose Salt
+  "#e2e8f0", // Chrome Ice
 ] as const;
 
 export const RANK_POINTS: Record<1 | 2 | 3, number> = {
@@ -76,38 +76,43 @@ export const SEEDED_AWARDS: SeedAwardDef[] = [
     title: "MVP (Most Valuable Potato)",
     citation: "Overall 2026 table chaos agent.",
   },
+  {
+    sortOrder: 11,
+    title: "The Longest Turn Deck",
+    citation: "\"Hold on, let me check one more line.\" Most analysis-paralysis turn of 2026.",
+  },
 ];
 
 export const MANA_COLORS = [
-  { code: "W", label: "White", bg: "#f8f3dc", fg: "#2a2312", border: "#d9cca0" },
-  { code: "U", label: "Blue", bg: "#1d4ed8", fg: "#eff6ff", border: "#60a5fa" },
-  { code: "B", label: "Black", bg: "#261c2c", fg: "#e9d5ff", border: "#7e5ca6" },
-  { code: "R", label: "Red", bg: "#b91c1c", fg: "#fef2f2", border: "#f87171" },
-  { code: "G", label: "Green", bg: "#15803d", fg: "#ecfdf5", border: "#4ade80" },
-  { code: "C", label: "Colorless", bg: "#475569", fg: "#f8fafc", border: "#94a3b8" },
+  { code: "W", label: "White", bg: "#f8f3dc", fg: "#10192e", border: "#d9cca0" },
+  { code: "U", label: "Blue", bg: "#1d4ed8", fg: "#f2f7ff", border: "#39ecff" },
+  { code: "B", label: "Black", bg: "#1e1b2e", fg: "#e9d5ff", border: "#a78bfa" },
+  { code: "R", label: "Red", bg: "#dc2626", fg: "#fef2f2", border: "#ff64ac" },
+  { code: "G", label: "Green", bg: "#15803d", fg: "#ecfdf5", border: "#c0fc49" },
+  { code: "C", label: "Colorless", bg: "#334155", fg: "#f2f7ff", border: "#94a3b8" },
 ] as const;
 
 export const COPY = {
   tickerHeadline:
-    "LIVE FROM THE RED CARPET • OPEN VOTING — NO DEADLINE • CHANGE YOUR MIND ANYTIME • FORMAL ATTIRE OPTIONAL",
+    "LIVE BRACKET BATTLE • OPEN VOTING — NO DEADLINE • CHANGE YOUR PICKS ANYTIME",
   tickerExtras: [
-    "DRESS CODE REMINDER: Black tie optional; Sol Ring on Turn 1 strictly judged",
+    "HOUSE RULE: Turn 1 Sol Ring is automatically suspicious",
     "SPONSORED BY: Keeping a 1-land hand because you had a Cultivate",
-    "ACADEMY NOTICE: Self-voting is permitted and shamelessly audited",
-    "NO DEADLINE: Change your ballot anytime as friendships deteriorate",
+    "COMMITTEE NOTICE: Self-voting is legal and loudly judged",
+    "NO DEADLINE: Update your picks anytime as friendships collapse",
   ],
   selfVoteToast:
-    "Academy Audit: You just voted for your own deck. Bold. Shameless. Recorded.",
+    "Self-Vote Alert: You just voted for your own deck. Bold. Shameless. Logged.",
   ballotSealedToast:
-    "Ballot sealed in crimson wax. The Academy thanks you for your petty honesty.",
+    "Ballot locked in! Thanks for your petty honesty.",
   ballotAmendedToast:
-    "Amendment notarized. History has been quietly rewritten.",
+    "Ballot updated. History has been quietly rewritten.",
   ballotClearedToast:
-    "Envelope wiped clean. Your conscience remains questionable.",
+    "Ballot cleared. Your conscience remains questionable.",
   ballotWithdrawnToast:
     "🔓 Ballot unsealed & withdrawn — your podium points were removed.",
   networkRetryError:
-    "The teleprompter caught fire. Please try your ballot submission again.",
+    "Connection glitched mid-turn. Please submit your ballot again.",
 } as const;
 
 export const ADMIN_COOKIE_NAME = "jankies_admin";

@@ -10,7 +10,7 @@ import type {
 } from "@/lib/types";
 import { useGala } from "./GalaContext";
 import { AwardHeroBanner } from "./AwardHeroBanner";
-import { DecoDivider, LaurelCrest } from "./Ornaments";
+import { DecoDivider, getAwardAccent } from "./Ornaments";
 
 interface RosterRow {
   member: MemberDTO;
@@ -48,6 +48,13 @@ export function AdminVaultClient() {
 
   const [editableAwards, setEditableAwards] = useState<AwardDTO[]>([]);
   const [savingAwards, setSavingAwards] = useState(false);
+
+  // Add category inline form state
+  const [addCategoryOpen, setAddCategoryOpen] = useState(false);
+  const [newCategoryTitle, setNewCategoryTitle] = useState("");
+  const [newCategoryCitation, setNewCategoryCitation] = useState("");
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [createCategoryError, setCreateCategoryError] = useState<string | null>(null);
 
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [awardOversight, setAwardOversight] = useState<
@@ -129,15 +136,15 @@ export function AdminVaultClient() {
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setAuthError(json.error || "Invalid Committee PIN.");
+        setAuthError(json.error || "Invalid Admin PIN.");
         return;
       }
       setPin("");
       setAuthenticated(true);
       await refreshBootstrap();
-      addToast("The mahogany vault doors swing open.", "success", "Committee Access");
+      addToast("Admin Vault unlocked.", "success", "Access Granted");
     } catch {
-      setAuthError("Unable to reach the Committee Vault.");
+      setAuthError("Unable to reach the Admin Vault.");
     } finally {
       setLoggingIn(false);
     }
@@ -147,7 +154,7 @@ export function AdminVaultClient() {
     await fetch("/api/admin/logout", { method: "POST" });
     setAuthenticated(false);
     await refreshBootstrap();
-    addToast("Vault sealed. Returning to civilian dress code.", "info");
+    addToast("Admin Vault locked.", "info");
   };
 
   const moveAward = (index: number, delta: -1 | 1) => {
@@ -194,7 +201,7 @@ export function AdminVaultClient() {
       }
       await refreshBootstrap();
       addToast(
-        "All 10 award plaques have been re-engraved in solid brass.",
+        `All ${editableAwards.length} award categories saved.`,
         "success",
         "Categories Saved"
       );
@@ -202,6 +209,54 @@ export function AdminVaultClient() {
       addToast("Network error saving categories.", "error");
     } finally {
       setSavingAwards(false);
+    }
+  };
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newCategoryTitle.trim();
+    const citation = newCategoryCitation.trim();
+    if (!title || !citation) {
+      setCreateCategoryError("Enter both a category title and a one-line citation.");
+      return;
+    }
+
+    setCreatingCategory(true);
+    setCreateCategoryError(null);
+    try {
+      const res = await fetch("/api/admin/awards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, citation }),
+      });
+      const json = (await res.json()) as {
+        award?: AwardDTO;
+        awards?: AwardDTO[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setCreateCategoryError(json.error || "Unable to add category.");
+        return;
+      }
+      if (Array.isArray(json.awards)) {
+        setEditableAwards(json.awards);
+      } else if (json.award) {
+        setEditableAwards((prev) => [...prev, json.award!]);
+      }
+      setNewCategoryTitle("");
+      setNewCategoryCitation("");
+      setAddCategoryOpen(false);
+      await refreshBootstrap();
+      await loadRoster();
+      addToast(
+        `Added category #${json.award?.sortOrder ?? editableAwards.length + 1}: ${title}`,
+        "success",
+        "Category Added"
+      );
+    } catch {
+      setCreateCategoryError("Network error while creating category.");
+    } finally {
+      setCreatingCategory(false);
     }
   };
 
@@ -232,7 +287,7 @@ export function AdminVaultClient() {
       }
       setEditingEntryId(null);
       await refreshBootstrap();
-      addToast("Entry amended by Committee decree.", "success");
+      addToast("Deck entry updated.", "success");
     } finally {
       setSavingEntry(false);
     }
@@ -249,7 +304,7 @@ export function AdminVaultClient() {
     setConfirmDeleteId(null);
     await refreshBootstrap();
     await loadRoster();
-    addToast("Deck struck from the official roster.", "info");
+    addToast("Deck removed from the bracket.", "info");
   };
 
   const handleDeleteComment = async (comment: AdminDeckCommentDTO) => {
@@ -271,7 +326,7 @@ export function AdminVaultClient() {
       setConfirmDeleteCommentId(null);
       setRecentComments((prev) => prev.filter((item) => item.id !== comment.id));
       await refreshBootstrap();
-      addToast("Table talk note removed by Committee decree.", "info");
+      addToast("Table Talk note removed.", "info");
     } catch {
       addToast("Network error while removing comment.", "error");
     } finally {
@@ -291,7 +346,7 @@ export function AdminVaultClient() {
       await refreshBootstrap();
       await loadRoster();
       addToast(
-        `Purged ${json.deletedEntriesCount ?? 0} demo entries from the gala.`,
+        `Purged ${json.deletedEntriesCount ?? 0} demo entries.`,
         "success",
         "Demo Purged"
       );
@@ -317,7 +372,7 @@ export function AdminVaultClient() {
       setResetInput("");
       await refreshBootstrap();
       await loadRoster();
-      addToast("The archives have been burned. All ballots reset to zero.", "audit");
+      addToast("All ballots and Table Salt votes have been wiped to zero.", "audit");
     } finally {
       setResettingVotes(false);
     }
@@ -329,90 +384,88 @@ export function AdminVaultClient() {
 
   return (
     <div>
-      <section className="stage-hero" style={{ padding: "36px 0 38px" }}>
-        <div className="spotlight-cone-left" aria-hidden="true" />
-        <div className="spotlight-cone-right" aria-hidden="true" />
-        <div
-          className="gala-container"
-          style={{ position: "relative", zIndex: 3, textAlign: "center" }}
-        >
-          <LaurelCrest size={50}>
-            <span style={{ fontSize: "1rem", color: "var(--gold-champagne)" }}>🔐</span>
-          </LaurelCrest>
-          <div
-            className="font-script"
-            style={{ fontSize: "1.6rem", color: "var(--gold-champagne)", marginTop: 4 }}
-          >
-            Backstage Stage Manager
+      <section className="bb-stage-banner-section" style={{ padding: "26px 0 28px" }}>
+        <div className="bb-container" style={{ textAlign: "center" }}>
+          <div className="bb-eyebrow" style={{ marginBottom: 6 }}>
+            BRACKET CONTROL ROOM
           </div>
           <h1
-            className="font-display text-gold-foil"
-            style={{ margin: "4px 0 8px", fontSize: "var(--text-stage-h1)", fontWeight: 800 }}
+            className="font-display bb-title-shadow"
+            style={{ margin: "0 0 8px", fontSize: "var(--text-stage-h1)" }}
           >
-            THE COMMITTEE VAULT
+            ADMIN VAULT
           </h1>
           <p
-            className="font-editorial"
             style={{
               margin: "0 auto",
               maxWidth: 560,
-              fontStyle: "italic",
-              color: "var(--ink-linen)",
+              color: "var(--bb-ink-soft)",
+              fontSize: "0.94rem",
             }}
           >
-            Authorized Academy personnel only. Re-engrave category plaques, moderate
-            nominees, and inspect the official voter attendance roll.
+            Edit or add award categories, moderate Table Talk and nominees, and view
+            live voter turnout.
           </p>
         </div>
       </section>
 
-      <div className="gala-container" style={{ paddingTop: 32 }}>
+      <div className="bb-container" style={{ paddingTop: 28 }}>
         {checkingAuth ? (
-          <div className="jankies-plaque" style={{ padding: 36, textAlign: "center" }}>
-            <span className="font-display" style={{ color: "var(--gold-champagne)" }}>
-              INSPECTING CREDENTIALS...
+          <div className="bb-panel" style={{ padding: 36, textAlign: "center" }}>
+            <span className="font-display" style={{ color: "var(--bb-cyan)" }}>
+              CHECKING ACCESS...
             </span>
           </div>
         ) : !authenticated ? (
           <div
-            className="jankies-plaque"
-            style={{ maxWidth: 460, margin: "0 auto", padding: "30px 26px" }}
+            className="bb-panel bb-panel--pink"
+            style={{
+              maxWidth: 440,
+              margin: "0 auto",
+              padding: "26px 24px",
+              boxShadow: "5px 5px 0 var(--bb-cyan)",
+            }}
           >
             <h2
-              className="font-display text-gold-foil"
-              style={{ margin: "0 0 8px", textAlign: "center", fontSize: "1.25rem" }}
+              className="font-display"
+              style={{
+                margin: "0 0 8px",
+                textAlign: "center",
+                fontSize: "1.2rem",
+                color: "var(--bb-ink)",
+              }}
             >
-              UNLOCK THE VAULT
+              UNLOCK ADMIN VAULT
             </h2>
             <p
               style={{
                 margin: "0 0 18px",
                 textAlign: "center",
-                fontSize: "0.88rem",
-                color: "var(--ink-linen)",
+                fontSize: "0.86rem",
+                color: "var(--bb-ink-soft)",
               }}
             >
-              Enter the secret Committee PIN configured in{" "}
-              <code style={{ color: "var(--gold-champagne)" }}>ADMIN_PIN</code>.
+              Enter the secret PIN configured in{" "}
+              <code style={{ color: "var(--bb-cyan)" }}>ADMIN_PIN</code>.
             </p>
             {!pinConfigured && (
               <p
                 style={{
                   padding: "8px 10px",
-                  borderRadius: 4,
-                  background: "rgba(245,158,11,0.16)",
-                  border: "1px solid rgba(245,158,11,0.5)",
-                  color: "#fde68a",
+                  borderRadius: 2,
+                  backgroundColor: "var(--bb-surface-deep)",
+                  border: "1px solid var(--bb-amber)",
+                  color: "var(--bb-amber)",
                   fontSize: "0.82rem",
                   marginBottom: 14,
                 }}
               >
-                Warning: ADMIN_PIN environment variable is not currently set on the server.
+                Warning: ADMIN_PIN is not currently configured on the server.
               </p>
             )}
             <form onSubmit={handleLogin}>
-              <label htmlFor="vault-pin" className="gala-label">
-                Committee PIN
+              <label htmlFor="vault-pin" className="bb-label">
+                Admin PIN
               </label>
               <input
                 id="vault-pin"
@@ -420,27 +473,30 @@ export function AdminVaultClient() {
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 placeholder="Enter secret PIN..."
-                className="gala-input"
+                className="bb-input"
                 style={{ marginBottom: 14 }}
                 autoFocus
               />
               {authError && (
-                <p role="alert" style={{ margin: "0 0 12px", color: "#fda4af", fontSize: "0.85rem" }}>
+                <p
+                  role="alert"
+                  style={{ margin: "0 0 12px", color: "var(--bb-pink)", fontSize: "0.85rem" }}
+                >
                   {authError}
                 </p>
               )}
               <button
                 type="submit"
                 disabled={loggingIn || !pin.trim()}
-                className="btn-gold-foil"
+                className="bb-btn-primary"
                 style={{ width: "100%" }}
               >
-                {loggingIn ? "VERIFYING SEAL..." : "OPEN COMMITTEE VAULT"}
+                {loggingIn ? "VERIFYING..." : "OPEN ADMIN VAULT"}
               </button>
             </form>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
             {/* Top Utility Strip */}
             <div
               style={{
@@ -451,29 +507,27 @@ export function AdminVaultClient() {
                 gap: 12,
               }}
             >
-              <span className="badge-sealed">✓ COMMITTEE CLEARANCE ACTIVE</span>
+              <span className="badge-sealed">✓ ADMIN ACCESS ACTIVE</span>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                 <button
                   type="button"
                   onClick={() => openNominateModal()}
-                  className="btn-velvet-ghost"
-                  style={{ padding: "8px 14px", fontSize: "0.74rem" }}
+                  className="bb-btn-secondary"
                 >
-                  + INDICT NEW DECK
+                  + Nominate a deck
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="btn-velvet-ghost"
-                  style={{ padding: "8px 14px", fontSize: "0.74rem" }}
+                  className="bb-btn-secondary"
                 >
-                  LOCK VAULT (LOG OUT)
+                  Lock Vault (Log Out)
                 </button>
               </div>
             </div>
 
-            {/* 1. MANAGE CATEGORIES & ACCOLADES */}
-            <section className="jankies-plaque" style={{ padding: "24px 22px" }}>
+            {/* 1. MANAGE CATEGORIES */}
+            <section className="bb-panel bb-panel--cyan" style={{ padding: "22px 20px" }}>
               <div
                 style={{
                   display: "flex",
@@ -486,47 +540,147 @@ export function AdminVaultClient() {
               >
                 <div>
                   <h2
-                    className="font-display text-gold-foil"
-                    style={{ margin: 0, fontSize: "1.2rem" }}
+                    className="font-display"
+                    style={{ margin: 0, fontSize: "1.2rem", color: "var(--bb-ink)" }}
                   >
-                    MANAGE CATEGORIES &amp; ACCOLADES ({editableAwards.length})
+                    AWARD CATEGORIES ({editableAwards.length})
                   </h2>
-                  <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
-                    Edit titles, deadpan citations, or ceremony order. Changes apply live immediately.
+                  <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
+                    Edit titles, citations, reorder rounds, or add new categories.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={savingAwards}
-                  onClick={() => void handleSaveAwards()}
-                  className="btn-gold-foil"
-                  style={{ padding: "10px 18px", fontSize: "0.78rem" }}
-                >
-                  {savingAwards ? "ENGRAVING..." : "SAVE ALL 10 CATEGORIES"}
-                </button>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddCategoryOpen((v) => !v);
+                      setCreateCategoryError(null);
+                    }}
+                    className="bb-btn-secondary"
+                    data-testid="admin-add-category-btn"
+                  >
+                    {addCategoryOpen ? "Close form" : "+ Add category"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAwards}
+                    onClick={() => void handleSaveAwards()}
+                    className="bb-btn-primary"
+                    style={{ padding: "10px 18px", fontSize: "0.76rem" }}
+                    data-testid="admin-save-categories-btn"
+                  >
+                    {savingAwards
+                      ? "SAVING..."
+                      : `SAVE ALL ${editableAwards.length} CATEGORIES`}
+                  </button>
+                </div>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {/* Inline + Add Category Form */}
+              {addCategoryOpen && (
+                <form
+                  onSubmit={handleCreateCategory}
+                  data-testid="admin-add-category-form"
+                  style={{
+                    marginBottom: 16,
+                    padding: 14,
+                    borderRadius: 2,
+                    backgroundColor: "var(--bb-surface-deep)",
+                    border: "2px solid var(--bb-lime)",
+                    boxShadow: "4px 4px 0 var(--bb-lime)",
+                  }}
+                >
+                  <div
+                    className="font-display"
+                    style={{ fontSize: "0.8rem", color: "var(--bb-lime)", marginBottom: 10 }}
+                  >
+                    + NEW CATEGORY (SLOT #{editableAwards.length + 1})
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                      gap: 10,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <div>
+                      <label htmlFor="new-award-title" className="bb-label">
+                        Category Title
+                      </label>
+                      <input
+                        id="new-award-title"
+                        type="text"
+                        maxLength={120}
+                        value={newCategoryTitle}
+                        onChange={(e) => setNewCategoryTitle(e.target.value)}
+                        placeholder="e.g. The Longest Turn Deck"
+                        className="bb-input"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="new-award-citation" className="bb-label">
+                        One-Line Citation
+                      </label>
+                      <input
+                        id="new-award-citation"
+                        type="text"
+                        maxLength={240}
+                        value={newCategoryCitation}
+                        onChange={(e) => setNewCategoryCitation(e.target.value)}
+                        placeholder='e.g. "Hold on, let me check one more line."'
+                        className="bb-input"
+                      />
+                    </div>
+                  </div>
+                  {createCategoryError && (
+                    <p
+                      role="alert"
+                      style={{ margin: "0 0 10px", fontSize: "0.82rem", color: "var(--bb-pink)" }}
+                    >
+                      {createCategoryError}
+                    </p>
+                  )}
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="submit"
+                      disabled={creatingCategory}
+                      className="bb-btn-primary"
+                      style={{ padding: "8px 16px", fontSize: "0.74rem" }}
+                    >
+                      {creatingCategory ? "CREATING..." : "CREATE CATEGORY"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddCategoryOpen(false);
+                        setCreateCategoryError(null);
+                      }}
+                      className="bb-btn-secondary"
+                      style={{ padding: "8px 14px", fontSize: "0.74rem" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {editableAwards.map((award, idx) => {
                   const oversight = awardOversight[award.id];
+                  const accent = getAwardAccent(idx);
                   return (
                     <div
                       key={award.id}
                       style={{
-                        borderRadius: 5,
-                        background: "rgba(20, 9, 11, 0.65)",
-                        border: "1px solid var(--gold-border-subtle)",
+                        borderRadius: 2,
+                        backgroundColor: "var(--bb-surface-deep)",
+                        border: "1px solid var(--bb-border)",
+                        borderLeft: `4px solid ${accent.hex}`,
                         overflow: "hidden",
                       }}
                     >
-                      <div
-                        className="admin-award-row"
-                        style={{
-                          background: "transparent",
-                          border: "none",
-                          borderRadius: 0,
-                        }}
-                      >
+                      <div className="admin-award-row">
                         <div
                           style={{
                             display: "flex",
@@ -539,15 +693,15 @@ export function AdminVaultClient() {
                             type="button"
                             disabled={idx === 0}
                             onClick={() => moveAward(idx, -1)}
-                            className="btn-velvet-ghost"
-                            style={{ padding: "3px 8px", fontSize: "0.7rem" }}
+                            className="bb-btn-secondary"
+                            style={{ padding: "3px 8px", fontSize: "0.68rem" }}
                             aria-label={`Move category ${idx + 1} up`}
                           >
                             ↑
                           </button>
                           <span
                             className="font-display tabular-nums"
-                            style={{ fontSize: "0.78rem", color: "var(--gold-champagne)" }}
+                            style={{ fontSize: "0.78rem", color: accent.hex }}
                           >
                             #{idx + 1}
                           </span>
@@ -555,8 +709,8 @@ export function AdminVaultClient() {
                             type="button"
                             disabled={idx === editableAwards.length - 1}
                             onClick={() => moveAward(idx, 1)}
-                            className="btn-velvet-ghost"
-                            style={{ padding: "3px 8px", fontSize: "0.7rem" }}
+                            className="bb-btn-secondary"
+                            style={{ padding: "3px 8px", fontSize: "0.68rem" }}
                             aria-label={`Move category ${idx + 1} down`}
                           >
                             ↓
@@ -566,11 +720,13 @@ export function AdminVaultClient() {
                         <AwardHeroBanner
                           sortOrder={award.sortOrder}
                           title={award.title}
+                          priority
                           variant="compact"
+                          accentHex={accent.hex}
                         />
 
                         <div className="admin-award-fields">
-                          <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                          <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                             Award Title
                           </label>
                           <input
@@ -579,13 +735,13 @@ export function AdminVaultClient() {
                             onChange={(e) =>
                               updateAwardField(award.id, "title", e.target.value)
                             }
-                            className="gala-input"
-                            style={{ padding: "8px 10px", fontSize: "0.88rem" }}
+                            className="bb-input"
+                            style={{ padding: "7px 10px", fontSize: "0.86rem" }}
                           />
                         </div>
 
                         <div className="admin-award-fields">
-                          <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                          <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                             One-Line Citation
                           </label>
                           <input
@@ -594,8 +750,8 @@ export function AdminVaultClient() {
                             onChange={(e) =>
                               updateAwardField(award.id, "citation", e.target.value)
                             }
-                            className="gala-input"
-                            style={{ padding: "8px 10px", fontSize: "0.88rem" }}
+                            className="bb-input"
+                            style={{ padding: "7px 10px", fontSize: "0.86rem" }}
                           />
                         </div>
                       </div>
@@ -605,36 +761,36 @@ export function AdminVaultClient() {
                           className="tabular-nums"
                           style={{
                             padding: "7px 12px",
-                            borderTop: "1px solid rgba(201, 162, 39, 0.16)",
-                            background: "rgba(12, 4, 6, 0.45)",
+                            borderTop: "1px solid var(--bb-border-subtle)",
+                            backgroundColor: "var(--bb-bg)",
                             display: "flex",
                             flexWrap: "wrap",
                             alignItems: "center",
                             justifyContent: "space-between",
                             gap: "4px 14px",
                             fontSize: "0.74rem",
-                            color: "var(--ink-muted)",
+                            color: "var(--bb-ink-muted)",
                           }}
                         >
                           <span>
-                            Raw Vault Oversight:{" "}
-                            <strong style={{ color: "var(--gold-champagne)" }}>
+                            Oversight:{" "}
+                            <strong style={{ color: "var(--bb-cyan)" }}>
                               {oversight.distinctVoters}
                             </strong>{" "}
-                            voters •{" "}
-                            <strong style={{ color: "var(--accent-holly-light)" }}>
+                            voters ·{" "}
+                            <strong style={{ color: "var(--bb-lime)" }}>
                               {oversight.revealedCount} revealed
                             </strong>{" "}
                             /{" "}
-                            <strong style={{ color: "var(--ink-linen)" }}>
-                              {oversight.sealedCount} sealed
+                            <strong style={{ color: "var(--bb-ink-soft)" }}>
+                              {oversight.sealedCount} locked
                             </strong>{" "}
-                            • ♥ {oversight.upvoteCount}
+                            · 🧂 {oversight.upvoteCount}
                           </span>
                           {oversight.rawLeader ? (
-                            <span style={{ color: "var(--ink-linen)" }}>
-                              Raw top:{" "}
-                              <strong style={{ color: "var(--ink-ivory)" }}>
+                            <span style={{ color: "var(--bb-ink-soft)" }}>
+                              Raw leader:{" "}
+                              <strong style={{ color: "var(--bb-ink)" }}>
                                 {oversight.rawLeader.name}
                               </strong>{" "}
                               ({oversight.rawLeader.totalScore} pts,{" "}
@@ -653,8 +809,8 @@ export function AdminVaultClient() {
               </div>
             </section>
 
-            {/* 2. OFFICIAL NOMINEE ROSTER */}
-            <section className="jankies-plaque" style={{ padding: "24px 22px" }}>
+            {/* 2. NOMINEE ROSTER */}
+            <section className="bb-panel bb-panel--lime" style={{ padding: "22px 20px" }}>
               <div
                 style={{
                   display: "flex",
@@ -667,12 +823,12 @@ export function AdminVaultClient() {
               >
                 <div>
                   <h2
-                    className="font-display text-gold-foil"
-                    style={{ margin: 0, fontSize: "1.2rem" }}
+                    className="font-display"
+                    style={{ margin: 0, fontSize: "1.2rem", color: "var(--bb-ink)" }}
                   >
-                    OFFICIAL NOMINEE ROSTER ({entries.length})
+                    NOMINEE ROSTER ({entries.length})
                   </h2>
-                  <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
+                  <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
                     Edit ownership/taglines or remove any deck (cascades its ballots &amp; upvotes).
                   </p>
                 </div>
@@ -682,7 +838,7 @@ export function AdminVaultClient() {
                     type="button"
                     disabled={purgingDemo}
                     onClick={() => void handlePurgeDemo()}
-                    className="btn-danger-velvet"
+                    className="bb-btn-danger"
                   >
                     {purgingDemo ? "PURGING..." : "PURGE DEMO ENTRIES"}
                   </button>
@@ -690,11 +846,9 @@ export function AdminVaultClient() {
               </div>
 
               {entries.length === 0 ? (
-                <p style={{ color: "var(--ink-muted)", fontStyle: "italic" }}>
-                  No entries on the official roster yet.
-                </p>
+                <p style={{ color: "var(--bb-ink-muted)" }}>No entries on the roster yet.</p>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {entries.map((entry) => {
                     const editing = editingEntryId === entry.id;
                     const confirming = confirmDeleteId === entry.id;
@@ -703,9 +857,9 @@ export function AdminVaultClient() {
                         key={entry.id}
                         style={{
                           padding: 12,
-                          borderRadius: 5,
-                          background: "rgba(20,9,11,0.65)",
-                          border: "1px solid var(--gold-border-subtle)",
+                          borderRadius: 2,
+                          backgroundColor: "var(--bb-surface-deep)",
+                          border: "1px solid var(--bb-border)",
                         }}
                       >
                         <div
@@ -724,22 +878,22 @@ export function AdminVaultClient() {
                               style={{
                                 width: 42,
                                 height: 42,
-                                borderRadius: 5,
+                                borderRadius: 2,
                                 objectFit: "cover",
-                                border: "1px solid var(--gold-primary)",
+                                border: "1px solid var(--bb-border)",
                               }}
                             />
                             <div>
-                              <div style={{ fontWeight: 700, color: "var(--ink-ivory)" }}>
+                              <div style={{ fontWeight: 700, color: "var(--bb-ink)" }}>
                                 {entry.deckName || entry.commanderName}{" "}
                                 {entry.isDemo && (
                                   <span
                                     style={{
                                       fontSize: "0.68rem",
                                       padding: "2px 6px",
-                                      borderRadius: 3,
-                                      background: "rgba(245,158,11,0.22)",
-                                      color: "#fde68a",
+                                      borderRadius: 2,
+                                      backgroundColor: "var(--bb-amber)",
+                                      color: "var(--bb-ink-dark)",
                                       marginLeft: 6,
                                     }}
                                   >
@@ -747,8 +901,8 @@ export function AdminVaultClient() {
                                   </span>
                                 )}
                               </div>
-                              <div style={{ fontSize: "0.78rem", color: "var(--ink-muted)" }}>
-                                {entry.commanderName} • Pilot: {entry.owner.name} • Submitted by{" "}
+                              <div style={{ fontSize: "0.78rem", color: "var(--bb-ink-muted)" }}>
+                                {entry.commanderName} · Pilot: {entry.owner.name} · Added by{" "}
                                 {entry.submittedBy.name}
                               </div>
                             </div>
@@ -758,37 +912,37 @@ export function AdminVaultClient() {
                             <button
                               type="button"
                               onClick={() => startEditEntry(entry)}
-                              className="btn-velvet-ghost"
-                              style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                              className="bb-btn-secondary"
+                              style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                             >
-                              EDIT
+                              Edit
                             </button>
                             {!confirming ? (
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(entry.id)}
-                                className="btn-danger-velvet"
-                                style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                                className="bb-btn-danger"
+                                style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                               >
-                                DELETE
+                                Delete
                               </button>
                             ) : (
                               <>
                                 <button
                                   type="button"
                                   onClick={() => void handleDeleteEntry(entry.id)}
-                                  className="btn-danger-velvet"
-                                  style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                                  className="bb-btn-danger"
+                                  style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                                 >
-                                  CONFIRM DELETE
+                                  Confirm Delete
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="btn-velvet-ghost"
-                                  style={{ padding: "6px 9px", fontSize: "0.7rem" }}
+                                  className="bb-btn-secondary"
+                                  style={{ padding: "6px 9px", fontSize: "0.68rem" }}
                                 >
-                                  CANCEL
+                                  Cancel
                                 </button>
                               </>
                             )}
@@ -800,48 +954,52 @@ export function AdminVaultClient() {
                             style={{
                               marginTop: 12,
                               paddingTop: 12,
-                              borderTop: "1px solid var(--gold-border-subtle)",
+                              borderTop: "1px solid var(--bb-border-subtle)",
                               display: "grid",
                               gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
                               gap: 10,
                             }}
                           >
                             <div>
-                              <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                              <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                                 Pilot
                               </label>
                               <select
                                 value={entryOwnerId}
                                 onChange={(e) => setEntryOwnerId(e.target.value)}
-                                className="gala-select"
+                                className="bb-select"
                               >
                                 {members.map((m) => (
-                                  <option key={m.id} value={m.id} style={{ background: "#1a080b" }}>
+                                  <option
+                                    key={m.id}
+                                    value={m.id}
+                                    style={{ backgroundColor: "#10192e" }}
+                                  >
                                     {m.name}
                                   </option>
                                 ))}
                               </select>
                             </div>
                             <div>
-                              <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                              <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                                 Deck Nickname
                               </label>
                               <input
                                 type="text"
                                 value={entryDeckName}
                                 onChange={(e) => setEntryDeckName(e.target.value)}
-                                className="gala-input"
+                                className="bb-input"
                               />
                             </div>
                             <div>
-                              <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                              <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                                 Roast Tagline
                               </label>
                               <input
                                 type="text"
                                 value={entryTagline}
                                 onChange={(e) => setEntryTagline(e.target.value)}
-                                className="gala-input"
+                                className="bb-input"
                               />
                             </div>
                             <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
@@ -849,18 +1007,18 @@ export function AdminVaultClient() {
                                 type="button"
                                 disabled={savingEntry}
                                 onClick={() => void handleSaveEntry(entry.id)}
-                                className="btn-gold-foil"
-                                style={{ padding: "10px 14px", fontSize: "0.74rem" }}
+                                className="bb-btn-primary"
+                                style={{ padding: "9px 14px", fontSize: "0.72rem" }}
                               >
                                 {savingEntry ? "SAVING..." : "SAVE"}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingEntryId(null)}
-                                className="btn-velvet-ghost"
-                                style={{ padding: "10px 12px", fontSize: "0.74rem" }}
+                                className="bb-btn-secondary"
+                                style={{ padding: "9px 12px", fontSize: "0.72rem" }}
                               >
-                                CANCEL
+                                Cancel
                               </button>
                             </div>
                           </div>
@@ -874,43 +1032,26 @@ export function AdminVaultClient() {
 
             {/* 2B. TABLE TALK MODERATION */}
             <section
-              className="jankies-plaque"
-              style={{ padding: "24px 22px" }}
+              className="bb-panel bb-panel--pink"
+              style={{ padding: "22px 20px" }}
               data-testid="admin-table-talk-moderation"
             >
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  marginBottom: 14,
-                }}
-              >
-                <div>
-                  <h2
-                    className="font-display text-gold-foil"
-                    style={{ margin: 0, fontSize: "1.2rem" }}
-                  >
-                    TABLE TALK MODERATION ({recentComments.length})
-                  </h2>
-                  <p
-                    style={{
-                      margin: "3px 0 0",
-                      fontSize: "0.82rem",
-                      color: "var(--ink-muted)",
-                    }}
-                  >
-                    Recent deck comments and moments. Real authors are revealed here for
-                    Committee accountability, with anonymous posts flagged.
-                  </p>
-                </div>
+              <div style={{ marginBottom: 14 }}>
+                <h2
+                  className="font-display"
+                  style={{ margin: 0, fontSize: "1.2rem", color: "var(--bb-ink)" }}
+                >
+                  TABLE TALK MODERATION ({recentComments.length})
+                </h2>
+                <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
+                  Recent deck comments and moments. Real authors are revealed here for
+                  accountability, with anonymous posts flagged.
+                </p>
               </div>
 
               {recentComments.length === 0 ? (
-                <p style={{ color: "var(--ink-muted)", fontStyle: "italic", margin: 0 }}>
-                  No table talk notes have been posted yet.
+                <p style={{ color: "var(--bb-ink-muted)", margin: 0 }}>
+                  No Table Talk notes have been posted yet.
                 </p>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -918,7 +1059,7 @@ export function AdminVaultClient() {
                     const meta = DECK_COMMENT_KIND_META[comment.kind];
                     const confirming = confirmDeleteCommentId === comment.id;
                     const isDeleting = deletingCommentId === comment.id;
-                    const realName = comment.realAuthor?.name ?? "Former Guest";
+                    const realName = comment.realAuthor?.name ?? "Former Player";
                     const deckTitle =
                       comment.entry.deckName || comment.entry.commanderName;
 
@@ -927,9 +1068,9 @@ export function AdminVaultClient() {
                         key={comment.id}
                         style={{
                           padding: "11px 13px",
-                          borderRadius: 5,
-                          background: "rgba(20, 9, 11, 0.68)",
-                          border: "1px solid var(--gold-border-subtle)",
+                          borderRadius: 2,
+                          backgroundColor: "var(--bb-surface-deep)",
+                          border: "1px solid var(--bb-border)",
                           display: "flex",
                           flexDirection: "column",
                           gap: 6,
@@ -954,9 +1095,7 @@ export function AdminVaultClient() {
                               minWidth: 0,
                             }}
                           >
-                            <strong style={{ color: "var(--ink-ivory)" }}>
-                              {realName}
-                            </strong>
+                            <strong style={{ color: "var(--bb-ink)" }}>{realName}</strong>
                             {comment.isAnonymous && (
                               <span className="admin-anon-flag">[Anonymous]</span>
                             )}
@@ -967,9 +1106,9 @@ export function AdminVaultClient() {
                               <span aria-hidden="true">{meta.icon}</span>
                               {meta.shortLabel}
                             </span>
-                            <span style={{ color: "var(--ink-muted)", fontSize: "0.78rem" }}>
+                            <span style={{ color: "var(--bb-ink-muted)", fontSize: "0.78rem" }}>
                               on{" "}
-                              <span style={{ color: "var(--gold-champagne)" }}>
+                              <span style={{ color: "var(--bb-cyan)", fontWeight: 600 }}>
                                 {deckTitle}
                               </span>{" "}
                               (Pilot: {comment.entry.ownerName})
@@ -988,7 +1127,7 @@ export function AdminVaultClient() {
                               dateTime={comment.createdAt}
                               title={new Date(comment.createdAt).toLocaleString()}
                               className="tabular-nums"
-                              style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}
+                              style={{ fontSize: "0.74rem", color: "var(--bb-ink-muted)" }}
                             >
                               {formatRelativeCommentTime(comment.createdAt)}
                             </time>
@@ -997,10 +1136,10 @@ export function AdminVaultClient() {
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteCommentId(comment.id)}
-                                className="btn-danger-velvet"
-                                style={{ padding: "4px 9px", fontSize: "0.68rem" }}
+                                className="bb-btn-danger"
+                                style={{ padding: "4px 9px", fontSize: "0.66rem" }}
                               >
-                                DELETE
+                                Delete
                               </button>
                             ) : (
                               <>
@@ -1008,19 +1147,19 @@ export function AdminVaultClient() {
                                   type="button"
                                   disabled={isDeleting}
                                   onClick={() => void handleDeleteComment(comment)}
-                                  className="btn-danger-velvet"
-                                  style={{ padding: "4px 9px", fontSize: "0.68rem" }}
+                                  className="bb-btn-danger"
+                                  style={{ padding: "4px 9px", fontSize: "0.66rem" }}
                                 >
-                                  {isDeleting ? "..." : "CONFIRM"}
+                                  {isDeleting ? "..." : "Confirm"}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={isDeleting}
                                   onClick={() => setConfirmDeleteCommentId(null)}
-                                  className="btn-velvet-ghost"
-                                  style={{ padding: "4px 8px", fontSize: "0.68rem" }}
+                                  className="bb-btn-secondary"
+                                  style={{ padding: "4px 8px", fontSize: "0.66rem" }}
                                 >
-                                  CANCEL
+                                  Cancel
                                 </button>
                               </>
                             )}
@@ -1031,7 +1170,7 @@ export function AdminVaultClient() {
                           style={{
                             margin: 0,
                             fontSize: "0.86rem",
-                            color: "var(--ink-linen)",
+                            color: "var(--bb-ink-soft)",
                             lineHeight: 1.45,
                             whiteSpace: "pre-wrap",
                             wordBreak: "break-word",
@@ -1046,21 +1185,21 @@ export function AdminVaultClient() {
               )}
             </section>
 
-            {/* 3. VOTER ATTENDANCE ROLL */}
-            <section className="jankies-plaque" style={{ padding: "24px 22px" }}>
+            {/* 3. VOTER ATTENDANCE */}
+            <section className="bb-panel bb-panel--cyan" style={{ padding: "22px 20px" }}>
               <h2
-                className="font-display text-gold-foil"
-                style={{ margin: "0 0 12px", fontSize: "1.2rem" }}
+                className="font-display"
+                style={{ margin: "0 0 12px", fontSize: "1.2rem", color: "var(--bb-ink)" }}
               >
-                VOTER ATTENDANCE ROLL ({roster.length})
+                VOTER ATTENDANCE ({roster.length})
               </h2>
               <div className="standings-table-wrap">
                 <table className="standings-table">
                   <thead>
                     <tr>
-                      <th>Guest</th>
+                      <th>Player</th>
                       <th>Categories Voted</th>
-                      <th>Upvotes Given</th>
+                      <th>Table Salt Given</th>
                       <th>Decks Owned</th>
                       <th>Submitted</th>
                     </tr>
@@ -1072,19 +1211,22 @@ export function AdminVaultClient() {
                           <span className="pilot-chip">
                             <span
                               className="pilot-dot"
-                              style={{
-                                backgroundColor: row.member.color,
-                                color: row.member.color,
-                              }}
+                              style={{ backgroundColor: row.member.color }}
                             />
                             {row.member.name}
                           </span>
                         </td>
-                        <td className="tabular-nums" style={{ color: "var(--gold-champagne)" }}>
-                          {row.categoriesVoted} / {editableAwards.length || 10}
+                        <td
+                          className="tabular-nums"
+                          style={{ color: "var(--bb-lime)", fontWeight: 700 }}
+                        >
+                          {row.categoriesVoted} / {editableAwards.length || 11}
                         </td>
-                        <td className="tabular-nums" style={{ color: "#fda4af" }}>
-                          ♥ {row.upvoteCount}
+                        <td
+                          className="tabular-nums"
+                          style={{ color: "var(--bb-pink)", fontWeight: 700 }}
+                        >
+                          🧂 {row.upvoteCount}
                         </td>
                         <td className="tabular-nums">{row.ownedCount}</td>
                         <td className="tabular-nums">{row.submittedCount}</td>
@@ -1095,26 +1237,26 @@ export function AdminVaultClient() {
               </div>
             </section>
 
-            {/* 4. DANGER ZONE — BURN THE ARCHIVES */}
+            {/* 4. DANGER ZONE */}
             <section
-              className="jankies-plaque"
+              className="bb-panel"
               style={{
-                padding: "24px 22px",
-                borderColor: "rgba(225, 29, 72, 0.7)",
+                padding: "22px 20px",
+                border: "2px solid var(--bb-pink)",
               }}
             >
               <DecoDivider label="DANGER ZONE" />
               <h2
                 className="font-display"
-                style={{ margin: "0 0 6px", fontSize: "1.1rem", color: "#fda4af" }}
+                style={{ margin: "0 0 6px", fontSize: "1.08rem", color: "var(--bb-pink)" }}
               >
-                BURN THE ARCHIVES (RESET ALL VOTES)
+                WIPE ALL VOTES (RESET BALLOTS)
               </h2>
-              <p style={{ margin: "0 0 14px", fontSize: "0.86rem", color: "var(--ink-linen)" }}>
-                Permanently deletes all ballots, heart upvotes, and red carpet activity
-                events while preserving guests, awards, and nominated decks. Type{" "}
-                <strong style={{ color: "var(--gold-champagne)" }}>I PAY THE ONE</strong>{" "}
-                below to authorize.
+              <p style={{ margin: "0 0 14px", fontSize: "0.86rem", color: "var(--bb-ink-soft)" }}>
+                Permanently deletes all ballots, Table Salt upvotes, and activity events
+                while keeping players, award categories, and nominated decks. Type{" "}
+                <strong style={{ color: "var(--bb-lime)" }}>I PAY THE ONE</strong> below
+                to confirm.
               </p>
               <form
                 onSubmit={handleResetVotes}
@@ -1125,7 +1267,7 @@ export function AdminVaultClient() {
                   value={resetInput}
                   onChange={(e) => setResetInput(e.target.value)}
                   placeholder="Type I PAY THE ONE"
-                  className="gala-input"
+                  className="bb-input"
                   style={{ maxWidth: 280 }}
                 />
                 <button
@@ -1134,10 +1276,10 @@ export function AdminVaultClient() {
                     resettingVotes ||
                     resetInput.trim().toUpperCase() !== "I PAY THE ONE"
                   }
-                  className="btn-danger-velvet"
-                  style={{ padding: "11px 18px" }}
+                  className="bb-btn-danger"
+                  style={{ padding: "10px 16px" }}
                 >
-                  {resettingVotes ? "BURNING..." : "BURN THE ARCHIVES"}
+                  {resettingVotes ? "WIPING..." : "WIPE ALL VOTES"}
                 </button>
               </form>
             </section>

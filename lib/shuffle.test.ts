@@ -66,20 +66,25 @@ describe("seededShuffle", () => {
 });
 
 describe("getAwardHeroImage", () => {
-  it("returns webp, png, and alt for sortOrder 1..10", () => {
-    for (let i = 1; i <= 10; i++) {
+  it("returns webp, png, and alt for sortOrder 1..11 including The Longest Turn Deck", () => {
+    for (let i = 1; i <= 11; i++) {
       const img = getAwardHeroImage(i);
       expect(img).not.toBeNull();
       expect(img?.webp).toMatch(/^\/awards\/\d{2}-.+\.webp$/);
       expect(img?.png).toMatch(/^\/awards\/\d{2}-.+\.png$/);
       expect(img?.alt.length).toBeGreaterThan(10);
     }
+    const eleventh = getAwardHeroImage(11);
+    expect(eleventh?.webp).toBe("/awards/11-longest-turn.webp");
+    expect(eleventh?.png).toBe("/awards/11-longest-turn.png");
+    expect(eleventh?.alt).toContain("Longest Turn Deck");
   });
 
-  it("returns null for out-of-range or custom sortOrders (> 10)", () => {
+  it("returns null for out-of-range or unmapped custom sortOrders", () => {
     expect(getAwardHeroImage(0)).toBeNull();
     expect(getAwardHeroImage(-1)).toBeNull();
-    expect(getAwardHeroImage(11)).toBeNull();
+    expect(getAwardHeroImage(12)).toBeNull();
+    expect(getAwardHeroImage(99)).toBeNull();
     expect(getAwardHeroImage(2.5)).toBeNull();
   });
 });

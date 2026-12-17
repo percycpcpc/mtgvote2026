@@ -53,16 +53,22 @@ const AWARD_HERO_ART: Readonly<Record<number, AwardHeroImage>> = {
   10: {
     webp: "/awards/10-missed-trigger.webp",
     png: "/awards/10-missed-trigger.png",
-    alt: "A yawning Commander deck in striped pajamas and a sleep mask as golden hourglass sands run out beside a violently ringing art-deco alarm bell.",
+    alt: "A yawning Commander deck in striped pajamas and a sleep mask as hourglass sands run out beside a violently ringing alarm bell.",
+  },
+  11: {
+    webp: "/awards/11-longest-turn.webp",
+    png: "/awards/11-longest-turn.png",
+    alt: "The Longest Turn Deck — a frantic clockwork Commander deck surrounded by spinning timers, stacked triggers, and a buzzing alarm clock while the rest of the pod waits.",
   },
 };
 
 /**
- * Returns the pre-generated 16:9 key-art hero banner for seeded award slots 1..10,
- * or null for custom admin-added awards (sortOrder > 10) so callers render a fallback crest.
+ * Returns the pre-generated 16:9 key-art hero banner for any mapped award slot
+ * in AWARD_HERO_ART, or null for custom admin-added awards without art so callers
+ * render an arcade mascot fallback.
  */
 export function getAwardHeroImage(sortOrder: number): AwardHeroImage | null {
-  if (!Number.isInteger(sortOrder) || sortOrder < 1 || sortOrder > 10) {
+  if (!Number.isInteger(sortOrder) || sortOrder < 1) {
     return null;
   }
   return AWARD_HERO_ART[sortOrder] ?? null;

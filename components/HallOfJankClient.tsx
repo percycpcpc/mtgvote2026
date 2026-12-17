@@ -9,7 +9,7 @@ import { useGala } from "./GalaContext";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { ScrollableTabStrip } from "./ScrollableTabStrip";
-import { DecoDivider, LaurelCrest, ManaPipBadges } from "./Ornaments";
+import { DecoDivider, ManaPipBadges, getAwardAccent } from "./Ornaments";
 
 export function HallOfJankClient() {
   const {
@@ -35,7 +35,7 @@ export function HallOfJankClient() {
   const [editTagline, setEditTagline] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Inline delete double-confirm state (ZERO window.confirm!)
+  // Inline delete double-confirm state (zero window.confirm)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -116,12 +116,12 @@ export function HallOfJankClient() {
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        addToast(json.error || "Unable to save dossier edits.", "error");
+        addToast(json.error || "Unable to save deck edits.", "error");
         return;
       }
       setEditingId(null);
       await refreshBootstrap();
-      addToast("Nominee dossier updated in the archives.", "success");
+      addToast("Deck dossier updated.", "success");
     } catch {
       addToast("Network error while updating deck.", "error");
     } finally {
@@ -139,12 +139,12 @@ export function HallOfJankClient() {
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        addToast(json.error || "Unable to strike this deck.", "error");
+        addToast(json.error || "Unable to delete this deck.", "error");
         return;
       }
       setConfirmDeleteId(null);
       await refreshBootstrap();
-      addToast("Commander struck from the Hall of Jank.", "info");
+      addToast("Deck removed from the Hall of Jank.", "info");
     } catch {
       addToast("Network error while removing deck.", "error");
     } finally {
@@ -155,58 +155,45 @@ export function HallOfJankClient() {
   return (
     <div>
       {/* HEADER */}
-      <section className="stage-hero" style={{ padding: "36px 0 38px" }}>
-        <div className="spotlight-cone-left" aria-hidden="true" />
-        <div className="spotlight-cone-right" aria-hidden="true" />
-
-        <div
-          className="gala-container"
-          style={{ position: "relative", zIndex: 3, textAlign: "center" }}
-        >
-          <LaurelCrest size={50}>
-            <span style={{ fontSize: "1.1rem", color: "var(--gold-champagne)" }}>⚔</span>
-          </LaurelCrest>
-          <div
-            className="font-script"
-            style={{ fontSize: "1.65rem", color: "var(--gold-champagne)", marginTop: 4 }}
-          >
-            Complete 2026 Indictment Gallery
+      <section className="bb-stage-banner-section" style={{ padding: "26px 0 28px" }}>
+        <div className="bb-container" style={{ textAlign: "center" }}>
+          <div className="bb-eyebrow" style={{ marginBottom: 6 }}>
+            2026 COMMANDER ROSTER · {entries.length} DECKS
           </div>
           <h1
-            className="font-display text-gold-foil"
-            style={{ margin: "4px 0 8px", fontSize: "var(--text-stage-h1)", fontWeight: 800 }}
+            className="font-display bb-title-shadow"
+            style={{ margin: "0 0 8px", fontSize: "var(--text-stage-h1)" }}
           >
             HALL OF JANK
           </h1>
           <p
-            className="font-editorial"
             style={{
-              margin: "0 auto 20px",
-              maxWidth: 580,
-              fontStyle: "italic",
-              color: "var(--ink-linen)",
+              margin: "0 auto 18px",
+              maxWidth: 560,
+              color: "var(--bb-ink-soft)",
+              fontSize: "0.96rem",
             }}
           >
-            Every Commander indicted across the 2026 season. Filter by pilot or color
-            identity, inspect full Scryfall portraits, or amend your own submissions.
+            Every deck nominated across the 2026 season. Filter by player or color
+            identity, read the Table Talk roasts, or edit your own nominations.
           </p>
           <button
             type="button"
             onClick={() => openNominateModal()}
-            className="btn-gold-foil"
+            className="bb-btn-primary"
           >
-            + INDICT NEW DECK
+            + Nominate a deck
           </button>
         </div>
       </section>
 
-      <div className="gala-container" style={{ paddingTop: 28 }}>
+      <div className="bb-container" style={{ paddingTop: 24 }}>
         {/* FILTER BAR */}
         <div
-          className="jankies-plaque"
+          className="bb-panel bb-panel--cyan"
           style={{
-            padding: "18px 20px",
-            marginBottom: 26,
+            padding: "16px 18px",
+            marginBottom: 22,
             display: "flex",
             flexDirection: "column",
             gap: 14,
@@ -225,16 +212,16 @@ export function HallOfJankClient() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search commander, nickname, or roast..."
-              className="gala-input"
-              style={{ flex: "1 1 260px", maxWidth: 420 }}
+              placeholder="Search commander, deck nickname, or roast..."
+              className="bb-input"
+              style={{ flex: "1 1 240px", maxWidth: 420 }}
             />
 
             {/* Color Identity Multi-Filter */}
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span
                 className="font-display"
-                style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginRight: 4 }}
+                style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)", marginRight: 4 }}
               >
                 COLORS:
               </span>
@@ -250,13 +237,13 @@ export function HallOfJankClient() {
                     style={{
                       width: 34,
                       height: 34,
-                      borderRadius: "9999px",
+                      borderRadius: 2,
                       backgroundColor: c.bg,
                       color: c.fg,
                       border: active
-                        ? "2px solid var(--gold-pale)"
+                        ? "2px solid var(--bb-lime)"
                         : `1px solid ${c.border}`,
-                      boxShadow: active ? "0 0 14px rgba(242,214,117,0.65)" : "none",
+                      boxShadow: active ? "3px 3px 0 var(--bb-lime)" : "none",
                       opacity: selectedColors.length > 0 && !active ? 0.45 : 1,
                       fontWeight: 800,
                       fontSize: "0.78rem",
@@ -273,8 +260,9 @@ export function HallOfJankClient() {
                   style={{
                     background: "transparent",
                     border: "none",
-                    color: "var(--gold-champagne)",
-                    fontSize: "0.75rem",
+                    color: "var(--bb-cyan)",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
                     textDecoration: "underline",
                   }}
                 >
@@ -284,7 +272,7 @@ export function HallOfJankClient() {
             </div>
           </div>
 
-          {/* Category Filter Strip */}
+          {/* Category Showcase Strip */}
           {awards.length > 0 && (
             <ScrollableTabStrip
               activeKey={selectedAwardId}
@@ -295,9 +283,9 @@ export function HallOfJankClient() {
               headerLeft={
                 <span
                   className="font-display"
-                  style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}
+                  style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)" }}
                 >
-                  CATEGORY SHOWCASE:
+                  CATEGORY VIEW:
                 </span>
               }
               hintLabel="Scroll categories"
@@ -311,7 +299,6 @@ export function HallOfJankClient() {
                 onClick={() => setSelectedAwardId("all")}
                 className="ceremony-tab"
                 data-active={selectedAwardId === "all" ? "true" : "false"}
-                style={{ padding: "5px 12px" }}
               >
                 ALL CATEGORIES
               </button>
@@ -324,9 +311,8 @@ export function HallOfJankClient() {
                   onClick={() => setSelectedAwardId(award.id)}
                   className="ceremony-tab"
                   data-active={selectedAwardId === award.id ? "true" : "false"}
-                  style={{ padding: "5px 12px" }}
                 >
-                  {idx + 1}. {award.title}
+                  {String(idx + 1).padStart(2, "0")}. {award.title}
                 </button>
               ))}
             </ScrollableTabStrip>
@@ -334,10 +320,10 @@ export function HallOfJankClient() {
 
           {/* Pilot Chips */}
           {members.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
               <span
                 className="font-display"
-                style={{ fontSize: "0.7rem", color: "var(--ink-muted)", marginRight: 4 }}
+                style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)", marginRight: 4 }}
               >
                 PILOT:
               </span>
@@ -346,9 +332,9 @@ export function HallOfJankClient() {
                 onClick={() => setSelectedOwnerId("all")}
                 className="ceremony-tab"
                 data-active={selectedOwnerId === "all" ? "true" : "false"}
-                style={{ padding: "5px 12px" }}
+                style={{ padding: "5px 10px" }}
               >
-                ALL PILOTS ({entries.length})
+                ALL ({entries.length})
               </button>
               {members.map((m) => {
                 const count = entries.filter((e) => e.ownerId === m.id).length;
@@ -360,7 +346,7 @@ export function HallOfJankClient() {
                     className="ceremony-tab"
                     data-active={selectedOwnerId === m.id ? "true" : "false"}
                     style={{
-                      padding: "5px 12px",
+                      padding: "5px 10px",
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 6,
@@ -368,7 +354,7 @@ export function HallOfJankClient() {
                   >
                     <span
                       className="pilot-dot"
-                      style={{ backgroundColor: m.color, color: m.color }}
+                      style={{ backgroundColor: m.color }}
                     />
                     <span>
                       {m.name} ({count})
@@ -382,13 +368,13 @@ export function HallOfJankClient() {
 
         {selectedAward && (
           <div
-            className="jankies-plaque"
+            className="bb-panel bb-panel--lime"
             style={{
               padding: "18px 20px",
-              marginBottom: 24,
+              marginBottom: 22,
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-              gap: 20,
+              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+              gap: 18,
               alignItems: "center",
             }}
           >
@@ -396,37 +382,28 @@ export function HallOfJankClient() {
               sortOrder={selectedAward.sortOrder}
               title={selectedAward.title}
               variant="ceremony"
-              style={{ maxWidth: 460, margin: "0 auto" }}
+              accentHex={getAwardAccent(selectedAward.sortOrder - 1).hex}
+              style={{ maxWidth: 440, margin: "0 auto" }}
             />
             <div>
-              <div
-                className="font-display tabular-nums"
-                style={{
-                  fontSize: "0.68rem",
-                  color: "var(--gold-primary)",
-                  letterSpacing: "0.14em",
-                  marginBottom: 4,
-                }}
-              >
-                CATEGORY {String(selectedAward.sortOrder).padStart(2, "0")} OF {awards.length}
+              <div className="bb-eyebrow tabular-nums" style={{ marginBottom: 4 }}>
+                ROUND {String(selectedAward.sortOrder).padStart(2, "0")} OF {awards.length}
               </div>
               <h2
-                className="font-marquee text-gold-foil"
+                className="font-display"
                 style={{
-                  margin: "0 0 8px",
-                  fontSize: "clamp(1.25rem, 2vw, 1.7rem)",
-                  fontWeight: 900,
+                  margin: "0 0 6px",
+                  fontSize: "clamp(1.2rem, 2vw, 1.6rem)",
+                  color: "var(--bb-ink)",
                 }}
               >
                 {selectedAward.title}
               </h2>
               <p
-                className="font-editorial"
                 style={{
                   margin: "0 0 14px",
-                  fontStyle: "italic",
-                  color: "var(--ink-linen)",
-                  fontSize: "0.95rem",
+                  color: "var(--bb-ink-soft)",
+                  fontSize: "0.92rem",
                 }}
               >
                 {selectedAward.citation}
@@ -434,10 +411,10 @@ export function HallOfJankClient() {
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                 <Link
                   href={`/awards/${selectedAward.id}`}
-                  className="btn-gold-foil"
+                  className="bb-btn-primary"
                   style={{ padding: "9px 16px", fontSize: "0.74rem" }}
                 >
-                  VOTE IN THIS CATEGORY →
+                  Vote in this round →
                 </Link>
                 {(() => {
                   const stats = totalsByAward[selectedAward.id];
@@ -445,7 +422,7 @@ export function HallOfJankClient() {
                     return (
                       <span
                         className="tabular-nums"
-                        style={{ fontSize: "0.78rem", color: "var(--gold-champagne)" }}
+                        style={{ fontSize: "0.8rem", color: "var(--bb-lime)", fontWeight: 700 }}
                       >
                         1st: {stats.leader.deckName || stats.leader.commanderName} (
                         {stats.leader.totalScore} pts)
@@ -454,7 +431,7 @@ export function HallOfJankClient() {
                   }
                   return (
                     <span className="badge-sealed-tally">
-                      🔒 Envelope sealed — unseals at {revealThreshold} votes
+                      🔒 Locked — unseals at {revealThreshold} votes
                     </span>
                   );
                 })()}
@@ -466,39 +443,37 @@ export function HallOfJankClient() {
         <DecoDivider label={`SHOWING ${filteredEntries.length} OF ${entries.length} DECKS`} />
 
         {filteredEntries.length === 0 ? (
-          <div className="jankies-plaque" style={{ padding: 36, textAlign: "center" }}>
-            <div
-              className="font-script"
-              style={{ fontSize: "1.7rem", color: "var(--gold-champagne)" }}
-            >
-              No Decks Match Those Filters
-            </div>
-            <p style={{ color: "var(--ink-linen)", margin: "8px 0 18px" }}>
+          <div className="bb-panel bb-panel--pink" style={{ padding: 32, textAlign: "center" }}>
+            <h2 className="font-display" style={{ marginTop: 0, color: "var(--bb-ink)" }}>
+              NO DECKS MATCH THOSE FILTERS
+            </h2>
+            <p style={{ color: "var(--bb-ink-soft)", margin: "6px 0 18px" }}>
               Clear your filters or nominate a fresh commander to add to the Hall of Jank.
             </p>
             <button
               type="button"
               onClick={() => openNominateModal()}
-              className="btn-gold-foil"
+              className="bb-btn-primary"
             >
-              + NOMINATE A COMMANDER
+              + Nominate a deck
             </button>
           </div>
         ) : (
           <div className="hall-grid">
-            {filteredEntries.map((entry) => {
+            {filteredEntries.map((entry, idx) => {
               const overall = getOverallForEntry(entry.id);
               const commentCount = getEntryCommentCount(entry);
               const editable = canManage(entry);
               const isEditing = editingId === entry.id;
               const isConfirmingDelete = confirmDeleteId === entry.id;
+              const accent = getAwardAccent(idx);
 
               return (
-                <div
+                <article
                   key={entry.id}
-                  className="jankies-plaque"
+                  className={`bb-panel bb-panel--${accent.key}`}
                   style={{
-                    padding: 16,
+                    padding: 14,
                     display: "flex",
                     flexDirection: "column",
                     justifyContent: "space-between",
@@ -506,7 +481,7 @@ export function HallOfJankClient() {
                   }}
                 >
                   <div>
-                    <div style={{ maxWidth: 220, margin: "0 auto 14px" }}>
+                    <div style={{ marginBottom: 12 }}>
                       <CommanderCard3D
                         commanderName={entry.commanderName}
                         deckName={entry.deckName}
@@ -529,23 +504,20 @@ export function HallOfJankClient() {
                       <span className="pilot-chip">
                         <span
                           className="pilot-dot"
-                          style={{
-                            backgroundColor: entry.owner.color,
-                            color: entry.owner.color,
-                          }}
+                          style={{ backgroundColor: entry.owner.color }}
                         />
-                        PILOT: {entry.owner.name}
+                        {entry.owner.name}
                       </span>
                       <ManaPipBadges colors={entry.colors} size={16} />
                     </div>
 
                     <h2
-                      className="font-editorial"
+                      className="font-display"
                       style={{
                         margin: "6px 0 3px",
-                        fontSize: "1.12rem",
-                        color: "var(--ink-ivory)",
-                        lineHeight: 1.24,
+                        fontSize: "1.02rem",
+                        color: "var(--bb-ink)",
+                        lineHeight: 1.18,
                       }}
                     >
                       {entry.deckName || entry.commanderName}
@@ -554,7 +526,8 @@ export function HallOfJankClient() {
                       <div
                         style={{
                           fontSize: "0.78rem",
-                          color: "var(--gold-champagne)",
+                          color: "var(--bb-cyan)",
+                          fontWeight: 600,
                           marginBottom: 4,
                         }}
                       >
@@ -564,12 +537,11 @@ export function HallOfJankClient() {
 
                     {entry.tagline && (
                       <p
-                        className="font-editorial"
                         style={{
                           margin: "4px 0 8px",
-                          fontStyle: "italic",
-                          fontSize: "0.86rem",
-                          color: "var(--ink-linen)",
+                          fontSize: "0.84rem",
+                          color: "var(--bb-ink-soft)",
+                          lineHeight: 1.38,
                         }}
                       >
                         &ldquo;{entry.tagline}&rdquo;
@@ -583,20 +555,20 @@ export function HallOfJankClient() {
                         justifyContent: "space-between",
                         alignItems: "center",
                         gap: 8,
-                        fontSize: "0.76rem",
-                        color: "var(--ink-muted)",
+                        fontSize: "0.75rem",
+                        color: "var(--bb-ink-muted)",
                         marginTop: 8,
                       }}
                     >
-                      <span>Submitted by {entry.submittedBy.name}</span>
+                      <span>Added by {entry.submittedBy.name}</span>
                       {selectedAward ? (
                         (() => {
                           const catScore = overall?.awardBreakdown.find(
                             (b) => b.awardId === selectedAward.id
                           );
                           return catScore ? (
-                            <span style={{ color: "var(--gold-champagne)", fontWeight: 700 }}>
-                              #{catScore.position} • {catScore.totalScore} pts • ♥{" "}
+                            <span style={{ color: "var(--bb-lime)", fontWeight: 700 }}>
+                              #{catScore.position} · {catScore.totalScore} pts · 🧂{" "}
                               {catScore.upvoteCount}
                             </span>
                           ) : (
@@ -604,8 +576,8 @@ export function HallOfJankClient() {
                           );
                         })()
                       ) : overall && overall.totalScore > 0 ? (
-                        <span style={{ color: "var(--gold-champagne)", fontWeight: 700 }}>
-                          {overall.totalScore} pts • ♥ {overall.upvoteCount}
+                        <span style={{ color: "var(--bb-lime)", fontWeight: 700 }}>
+                          {overall.totalScore} pts · 🧂 {overall.upvoteCount}
                         </span>
                       ) : (
                         <span className="badge-sealed-tally">🔒 Sealed</span>
@@ -618,33 +590,37 @@ export function HallOfJankClient() {
                     <div
                       style={{
                         padding: 12,
-                        borderRadius: 5,
-                        background: "rgba(20,9,11,0.8)",
-                        border: "1px solid var(--gold-border-strong)",
+                        borderRadius: 2,
+                        backgroundColor: "var(--bb-surface-deep)",
+                        border: "1px solid var(--bb-cyan)",
                         display: "flex",
                         flexDirection: "column",
                         gap: 8,
                       }}
                     >
                       <div>
-                        <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                        <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                           Deck Pilot
                         </label>
                         <select
                           value={editOwnerId}
                           onChange={(e) => setEditOwnerId(e.target.value)}
-                          className="gala-select"
+                          className="bb-select"
                           style={{ padding: "7px 10px", fontSize: "0.84rem" }}
                         >
                           {members.map((m) => (
-                            <option key={m.id} value={m.id} style={{ background: "#1a080b" }}>
+                            <option
+                              key={m.id}
+                              value={m.id}
+                              style={{ backgroundColor: "#10192e" }}
+                            >
                               {m.name}
                             </option>
                           ))}
                         </select>
                       </div>
                       <div>
-                        <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                        <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                           Deck Nickname
                         </label>
                         <input
@@ -652,12 +628,12 @@ export function HallOfJankClient() {
                           maxLength={80}
                           value={editDeckName}
                           onChange={(e) => setEditDeckName(e.target.value)}
-                          className="gala-input"
+                          className="bb-input"
                           style={{ padding: "7px 10px", fontSize: "0.84rem" }}
                         />
                       </div>
                       <div>
-                        <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                        <label className="bb-label" style={{ fontSize: "0.64rem" }}>
                           Roast Tagline
                         </label>
                         <textarea
@@ -665,7 +641,7 @@ export function HallOfJankClient() {
                           maxLength={160}
                           value={editTagline}
                           onChange={(e) => setEditTagline(e.target.value)}
-                          className="gala-textarea"
+                          className="bb-textarea"
                           style={{ padding: "7px 10px", fontSize: "0.84rem" }}
                         />
                       </div>
@@ -674,16 +650,16 @@ export function HallOfJankClient() {
                           type="button"
                           disabled={savingEdit}
                           onClick={() => void saveEdit(entry.id)}
-                          className="btn-gold-foil"
-                          style={{ flex: 1, padding: "8px 10px", fontSize: "0.72rem" }}
+                          className="bb-btn-primary"
+                          style={{ flex: 1, padding: "8px 10px", fontSize: "0.7rem" }}
                         >
                           {savingEdit ? "SAVING..." : "SAVE"}
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="btn-velvet-ghost"
-                          style={{ padding: "8px 10px", fontSize: "0.72rem" }}
+                          className="bb-btn-secondary"
+                          style={{ padding: "8px 10px", fontSize: "0.7rem" }}
                         >
                           CANCEL
                         </button>
@@ -695,7 +671,7 @@ export function HallOfJankClient() {
                   <div
                     style={{
                       paddingTop: 10,
-                      borderTop: "1px solid var(--gold-border-subtle)",
+                      borderTop: "1px solid var(--bb-border-subtle)",
                       display: "flex",
                       flexWrap: "wrap",
                       alignItems: "center",
@@ -707,10 +683,10 @@ export function HallOfJankClient() {
                       <button
                         type="button"
                         onClick={() => inspectEntry(entry)}
-                        className="btn-velvet-ghost"
-                        style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                        className="bb-btn-secondary"
+                        style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                       >
-                        INSPECT CARD
+                        Inspect
                       </button>
                       <button
                         type="button"
@@ -720,12 +696,12 @@ export function HallOfJankClient() {
                         onClick={() => inspectEntry(entry, { focusComments: true })}
                         aria-label={
                           commentCount > 0
-                            ? `View ${commentCount} table talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
-                            : `Add table talk for ${entry.deckName || entry.commanderName}`
+                            ? `View ${commentCount} Table Talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
+                            : `Add Table Talk for ${entry.deckName || entry.commanderName}`
                         }
                       >
                         <span aria-hidden="true">💬</span>
-                        <span>{commentCount > 0 ? commentCount : "Note"}</span>
+                        <span>{commentCount > 0 ? commentCount : "Roast"}</span>
                       </button>
                     </div>
 
@@ -734,19 +710,19 @@ export function HallOfJankClient() {
                         <button
                           type="button"
                           onClick={() => startEdit(entry)}
-                          className="btn-velvet-ghost"
-                          style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                          className="bb-btn-secondary"
+                          style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                         >
-                          EDIT
+                          Edit
                         </button>
                         {!isConfirmingDelete ? (
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(entry.id)}
-                            className="btn-danger-velvet"
-                            style={{ padding: "6px 10px", fontSize: "0.7rem" }}
+                            className="bb-btn-danger"
+                            style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                           >
-                            DELETE
+                            Delete
                           </button>
                         ) : (
                           <>
@@ -754,25 +730,25 @@ export function HallOfJankClient() {
                               type="button"
                               disabled={deletingId === entry.id}
                               onClick={() => void executeDelete(entry.id)}
-                              className="btn-danger-velvet"
-                              style={{ padding: "6px 10px", fontSize: "0.7rem" }}
+                              className="bb-btn-danger"
+                              style={{ padding: "6px 10px", fontSize: "0.68rem" }}
                             >
-                              {deletingId === entry.id ? "..." : "CONFIRM DELETE"}
+                              {deletingId === entry.id ? "..." : "Confirm"}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="btn-velvet-ghost"
-                              style={{ padding: "6px 8px", fontSize: "0.7rem" }}
+                              className="bb-btn-secondary"
+                              style={{ padding: "6px 8px", fontSize: "0.68rem" }}
                             >
-                              NO
+                              No
                             </button>
                           </>
                         )}
                       </div>
                     )}
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>

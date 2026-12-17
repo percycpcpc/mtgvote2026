@@ -98,7 +98,6 @@ export function CardInspectModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Own comment IDs tracked locally so anonymous authors can delete their own posts
   const [ownCommentIds, setOwnCommentIds] = useState<string[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -120,12 +119,10 @@ export function CardInspectModal({
     isAnonymous: draftAnonymous,
   };
 
-  // Sync own comment IDs from localStorage when actor changes
   useEffect(() => {
     setOwnCommentIds(readOwnCommentIds(actorId));
   }, [actorId]);
 
-  // Escape closes inspect modal only when ProfilePickerModal is NOT open on top of it
   useEffect(() => {
     if (!entry || pickerOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -137,7 +134,6 @@ export function CardInspectModal({
 
   const entryId = entry?.id ?? null;
 
-  // Load comments whenever the inspected entry changes
   useEffect(() => {
     if (!entryId) {
       setComments([]);
@@ -171,7 +167,7 @@ export function CardInspectModal({
         );
         if (seq !== fetchSeqRef.current) return;
         if (!res.ok) {
-          setLoadError("Could not load table talk right now.");
+          setLoadError("Could not load Table Talk right now.");
           return;
         }
         const json = (await res.json()) as { comments?: DeckCommentDTO[] };
@@ -181,7 +177,7 @@ export function CardInspectModal({
         setEntryCommentCount(entryId, list.length);
       } catch {
         if (seq === fetchSeqRef.current) {
-          setLoadError("Network hiccup while loading table talk.");
+          setLoadError("Network hiccup while loading Table Talk.");
         }
       } finally {
         if (seq === fetchSeqRef.current) {
@@ -193,7 +189,6 @@ export function CardInspectModal({
     void load();
   }, [entryId, setEntryCommentCount]);
 
-  // Scroll to Table Talk section when opened via the card comment badge
   useEffect(() => {
     if (!entryId || !focusComments) return;
     const timer = window.setTimeout(() => {
@@ -252,7 +247,7 @@ export function CardInspectModal({
       }
       if (trimmed.length > DECK_COMMENT_MAX_LENGTH) {
         setSubmitError(
-          `Keep table talk to ${DECK_COMMENT_MAX_LENGTH} characters or fewer.`
+          `Keep Table Talk to ${DECK_COMMENT_MAX_LENGTH} characters or fewer.`
         );
         return;
       }
@@ -331,7 +326,7 @@ export function CardInspectModal({
     }
     if (trimmed.length > DECK_COMMENT_MAX_LENGTH) {
       setSubmitError(
-        `Keep table talk to ${DECK_COMMENT_MAX_LENGTH} characters or fewer.`
+        `Keep Table Talk to ${DECK_COMMENT_MAX_LENGTH} characters or fewer.`
       );
       return;
     }
@@ -339,9 +334,9 @@ export function CardInspectModal({
 
     if (!actorId) {
       openProfilePicker({
-        title: "Who's leaving table talk?",
+        title: "Who's leaving Table Talk?",
         subtitle: draftAnonymous
-          ? "Pick your name so the Committee can keep the table civil — your note will still show as Anonymous."
+          ? "Pick your name so admins can keep the table civil — your note will still show as Anonymous."
           : "Pick your name to post your note. Your draft will be submitted automatically.",
         onSuccess: (member) => {
           void executePost(member.id);
@@ -402,21 +397,21 @@ export function CardInspectModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: 0.14 }}
           onClick={onClose}
           role="dialog"
           aria-modal="true"
           aria-label={`Inspect ${entry.deckName || entry.commanderName}`}
         >
           <motion.div
-            className="jankies-plaque card-inspect-panel"
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 10 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="card-inspect-panel"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.15, ease: "easeOut" }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Existing Dossier Header */}
+            {/* Dossier Header */}
             <div
               style={{
                 display: "flex",
@@ -427,23 +422,16 @@ export function CardInspectModal({
               }}
             >
               <div style={{ minWidth: 0 }}>
-                <div
-                  className="font-display"
-                  style={{
-                    fontSize: "0.7rem",
-                    color: "var(--gold-primary)",
-                    letterSpacing: "0.14em",
-                  }}
-                >
-                  OFFICIAL NOMINEE DOSSIER
+                <div className="bb-eyebrow" style={{ marginBottom: 4 }}>
+                  DECK DOSSIER
                 </div>
                 <h2
-                  className="font-editorial"
+                  className="font-display"
                   style={{
-                    margin: "4px 0 0",
-                    fontSize: "1.5rem",
-                    color: "var(--ink-ivory)",
-                    lineHeight: 1.2,
+                    margin: 0,
+                    fontSize: "clamp(1.25rem, 2.5vw, 1.55rem)",
+                    color: "var(--bb-ink)",
+                    lineHeight: 1.14,
                     wordBreak: "break-word",
                   }}
                 >
@@ -453,8 +441,9 @@ export function CardInspectModal({
                   <div
                     style={{
                       marginTop: 4,
-                      fontSize: "0.875rem",
-                      color: "var(--gold-champagne)",
+                      fontSize: "0.88rem",
+                      color: "var(--bb-cyan)",
+                      fontWeight: 600,
                     }}
                   >
                     Commander: {entry.commanderName}
@@ -465,26 +454,24 @@ export function CardInspectModal({
                 type="button"
                 aria-label="Close inspection modal"
                 onClick={onClose}
-                className="btn-velvet-ghost"
-                style={{ padding: "6px 12px", fontSize: "0.75rem", flexShrink: 0 }}
+                className="bb-btn-secondary"
+                style={{ padding: "6px 11px", fontSize: "0.72rem", flexShrink: 0 }}
               >
-                CLOSE ×
+                Close ×
               </button>
             </div>
 
-            {/* Existing Dossier Grid */}
+            {/* Dossier Grid */}
             <div className="card-inspect-grid">
-              {/* Full Scryfall card image — NO decklist link */}
               <div style={{ display: "flex", justifyContent: "center" }}>
                 <img
                   src={entry.imageUrl}
                   alt={entry.commanderName}
                   style={{
-                    width: "min(290px, 100%)",
-                    borderRadius: 12,
-                    border: "2px solid var(--gold-primary)",
-                    boxShadow:
-                      "0 20px 40px rgba(0,0,0,0.85), 0 0 28px rgba(201,162,39,0.22)",
+                    width: "min(278px, 100%)",
+                    borderRadius: 6,
+                    border: "2px solid var(--bb-cyan)",
+                    boxShadow: "4px 4px 0 var(--bb-pink)",
                   }}
                 />
               </div>
@@ -502,14 +489,11 @@ export function CardInspectModal({
                   <span className="pilot-chip">
                     <span
                       className="pilot-dot"
-                      style={{
-                        backgroundColor: entry.owner.color,
-                        color: entry.owner.color,
-                      }}
+                      style={{ backgroundColor: entry.owner.color }}
                     />
                     PILOT: {entry.owner.name}
                   </span>
-                  <span className="pilot-chip" style={{ opacity: 0.88 }}>
+                  <span className="pilot-chip">
                     NOMINATED BY: {entry.submittedBy.name}
                   </span>
                   <ManaPipBadges colors={entry.colors} size={20} />
@@ -517,15 +501,13 @@ export function CardInspectModal({
 
                 {entry.tagline ? (
                   <blockquote
-                    className="font-editorial"
                     style={{
                       margin: "0 0 16px",
-                      padding: "12px 14px",
-                      borderLeft: "2px solid var(--gold-primary)",
-                      background: "rgba(20, 9, 11, 0.55)",
-                      color: "var(--ink-linen)",
-                      fontStyle: "italic",
-                      fontSize: "1rem",
+                      padding: "11px 14px",
+                      borderLeft: "4px solid var(--bb-pink)",
+                      backgroundColor: "var(--bb-surface-deep)",
+                      color: "var(--bb-ink)",
+                      fontSize: "0.96rem",
                       lineHeight: 1.45,
                     }}
                   >
@@ -535,16 +517,15 @@ export function CardInspectModal({
                   <p
                     style={{
                       margin: "0 0 16px",
-                      color: "var(--ink-muted)",
-                      fontStyle: "italic",
-                      fontSize: "0.9rem",
+                      color: "var(--bb-ink-muted)",
+                      fontSize: "0.88rem",
                     }}
                   >
-                    The submitter offered no written defense for this commander.
+                    No roast tagline submitted for this commander yet.
                   </p>
                 )}
 
-                <DecoDivider label="ACADEMY TALLY" />
+                <DecoDivider label="BRACKET TALLY" />
 
                 {overall && overall.totalScore > 0 ? (
                   <div>
@@ -559,65 +540,57 @@ export function CardInspectModal({
                       <div
                         style={{
                           padding: "10px 8px",
-                          background: "rgba(20,9,11,0.7)",
-                          border: "1px solid var(--gold-border-subtle)",
-                          borderRadius: 4,
+                          backgroundColor: "var(--bb-surface-deep)",
+                          border: "1px solid var(--bb-lime)",
+                          borderRadius: 2,
                           textAlign: "center",
                         }}
                       >
                         <div
-                          className="tabular-nums text-gold-foil font-display"
-                          style={{ fontSize: "1.35rem", fontWeight: 800 }}
+                          className="tabular-nums font-display"
+                          style={{ fontSize: "1.3rem", color: "var(--bb-lime)" }}
                         >
                           {overall.totalScore}
                         </div>
-                        <div style={{ fontSize: "0.68rem", color: "var(--ink-linen)" }}>
+                        <div style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)", fontWeight: 700 }}>
                           TOTAL PTS
                         </div>
                       </div>
                       <div
                         style={{
                           padding: "10px 8px",
-                          background: "rgba(20,9,11,0.7)",
-                          border: "1px solid var(--gold-border-subtle)",
-                          borderRadius: 4,
+                          backgroundColor: "var(--bb-surface-deep)",
+                          border: "1px solid var(--bb-cyan)",
+                          borderRadius: 2,
                           textAlign: "center",
                         }}
                       >
                         <div
                           className="tabular-nums font-display"
-                          style={{
-                            fontSize: "1.35rem",
-                            fontWeight: 800,
-                            color: "var(--gold-champagne)",
-                          }}
+                          style={{ fontSize: "1.3rem", color: "var(--bb-cyan)" }}
                         >
                           {overall.podiumPoints}
                         </div>
-                        <div style={{ fontSize: "0.68rem", color: "var(--ink-linen)" }}>
+                        <div style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)", fontWeight: 700 }}>
                           PODIUM PTS
                         </div>
                       </div>
                       <div
                         style={{
                           padding: "10px 8px",
-                          background: "rgba(20,9,11,0.7)",
-                          border: "1px solid var(--gold-border-subtle)",
-                          borderRadius: 4,
+                          backgroundColor: "var(--bb-surface-deep)",
+                          border: "1px solid var(--bb-pink)",
+                          borderRadius: 2,
                           textAlign: "center",
                         }}
                       >
                         <div
                           className="tabular-nums font-display"
-                          style={{
-                            fontSize: "1.35rem",
-                            fontWeight: 800,
-                            color: "#fda4af",
-                          }}
+                          style={{ fontSize: "1.3rem", color: "var(--bb-pink)" }}
                         >
-                          ♥ {overall.upvoteCount}
+                          🧂 {overall.upvoteCount}
                         </div>
-                        <div style={{ fontSize: "0.68rem", color: "var(--ink-linen)" }}>
+                        <div style={{ fontSize: "0.68rem", color: "var(--bb-ink-muted)", fontWeight: 700 }}>
                           TABLE SALT
                         </div>
                       </div>
@@ -633,14 +606,14 @@ export function CardInspectModal({
                             justifyContent: "space-between",
                             gap: 10,
                             padding: "7px 10px",
-                            borderRadius: 4,
-                            background: "rgba(20,9,11,0.6)",
-                            border: "1px solid rgba(201,162,39,0.22)",
+                            borderRadius: 2,
+                            backgroundColor: "var(--bb-surface-deep)",
+                            border: "1px solid var(--bb-border-subtle)",
                             fontSize: "0.84rem",
                           }}
                         >
-                          <span style={{ color: "var(--ink-ivory)" }}>
-                            <strong style={{ color: "var(--gold-champagne)" }}>
+                          <span style={{ color: "var(--bb-ink)" }}>
+                            <strong style={{ color: "var(--bb-cyan)" }}>
                               #{item.position}
                             </strong>{" "}
                             {item.awardTitle}
@@ -648,14 +621,14 @@ export function CardInspectModal({
                           <span
                             className="tabular-nums"
                             style={{
-                              color: "var(--gold-champagne)",
+                              color: "var(--bb-lime)",
                               fontWeight: 700,
                               whiteSpace: "nowrap",
                             }}
                           >
                             {item.totalScore} pts{" "}
-                            <span style={{ color: "#fda4af", fontWeight: 500 }}>
-                              ({item.podiumPoints}p + ♥{item.upvoteCount})
+                            <span style={{ color: "var(--bb-pink)", fontWeight: 600 }}>
+                              ({item.podiumPoints}p + 🧂{item.upvoteCount})
                             </span>
                           </span>
                         </div>
@@ -666,19 +639,19 @@ export function CardInspectModal({
                   <p
                     style={{
                       margin: 0,
-                      color: "var(--ink-muted)",
-                      fontSize: "0.88rem",
+                      color: "var(--bb-ink-muted)",
+                      fontSize: "0.86rem",
                       textAlign: "center",
                     }}
                   >
-                    🔒 Public tallies for this deck remain sealed in the vault until it
-                    reaches 3 votes in a category.
+                    🔒 Public tallies stay locked until this deck hits 3 distinct voters
+                    in a category.
                   </p>
                 )}
               </div>
             </div>
 
-            {/* TABLE TALK & CONFESSIONS SECTION */}
+            {/* TABLE TALK SECTION */}
             <section
               ref={tableTalkRef}
               className="table-talk-section"
@@ -692,11 +665,11 @@ export function CardInspectModal({
                 </p>
               </div>
 
-              {/* Filter Tabs with Live Counts */}
+              {/* Filter Tabs */}
               <div
                 className="table-talk-tabs"
                 role="tablist"
-                aria-label="Filter table talk by type"
+                aria-label="Filter Table Talk by type"
               >
                 <button
                   type="button"
@@ -740,26 +713,27 @@ export function CardInspectModal({
                 </button>
               </div>
 
-              {/* Scrollable Comment Feed */}
+              {/* Comment Feed */}
               <div
                 ref={feedRef}
                 className="table-talk-feed"
                 data-testid="table-talk-feed"
               >
                 {loadingComments ? (
-                  <div className="table-talk-empty">Loading table talk...</div>
+                  <div className="table-talk-empty">Loading Table Talk...</div>
                 ) : loadError ? (
-                  <div className="table-talk-empty" style={{ color: "#fda4af" }}>
+                  <div className="table-talk-empty" style={{ color: "var(--bb-pink)" }}>
                     {loadError}
                   </div>
                 ) : comments.length === 0 ? (
                   <div className="table-talk-empty">
-                    No table talk yet. Be the first to leave a roast or a war story.
+                    No Table Talk yet. Be the first to drop a roast or a war story.
                   </div>
                 ) : filteredComments.length === 0 ? (
                   <div className="table-talk-empty">
-                    No {DECK_COMMENT_KIND_META[activeFilter as DeckCommentKind].label.toLowerCase()}s
-                    logged for this deck yet.
+                    No{" "}
+                    {DECK_COMMENT_KIND_META[activeFilter as DeckCommentKind].label.toLowerCase()}
+                    s logged for this deck yet.
                   </div>
                 ) : (
                   filteredComments.map((item) => {
@@ -772,6 +746,7 @@ export function CardInspectModal({
                       <article
                         key={item.id}
                         className="table-talk-item"
+                        data-kind={item.kind}
                         data-testid="table-talk-item"
                       >
                         <div className="table-talk-item-meta">
@@ -784,16 +759,13 @@ export function CardInspectModal({
                               <span className="table-talk-author">
                                 <span
                                   className="pilot-dot"
-                                  style={{
-                                    backgroundColor: item.author.color,
-                                    color: item.author.color,
-                                  }}
+                                  style={{ backgroundColor: item.author.color }}
                                 />
                                 {item.author.name}
                               </span>
                             ) : (
                               <span className="table-talk-author table-talk-author--anon">
-                                Former Guest
+                                Former Player
                               </span>
                             )}
 
@@ -913,8 +885,9 @@ export function CardInspectModal({
                     role="alert"
                     style={{
                       margin: 0,
-                      fontSize: "0.8rem",
-                      color: "#fda4af",
+                      fontSize: "0.82rem",
+                      color: "var(--bb-pink)",
+                      fontWeight: 600,
                     }}
                   >
                     {submitError}
@@ -937,11 +910,9 @@ export function CardInspectModal({
                       <span
                         style={{
                           display: "block",
-                          fontSize: "0.8rem",
-                          fontWeight: 600,
-                          color: draftAnonymous
-                            ? "var(--gold-pale)"
-                            : "var(--ink-ivory)",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          color: draftAnonymous ? "var(--bb-pink)" : "var(--bb-ink)",
                           lineHeight: 1.25,
                         }}
                       >
@@ -951,12 +922,12 @@ export function CardInspectModal({
                         style={{
                           display: "block",
                           fontSize: "0.7rem",
-                          color: "var(--ink-muted)",
+                          color: "var(--bb-ink-muted)",
                           lineHeight: 1.3,
                           marginTop: 2,
                         }}
                       >
-                        Hides your name from the table. The Committee can still audit.
+                        Hides your name from the table. Admins can still audit.
                       </span>
                     </span>
                   </button>
@@ -967,10 +938,10 @@ export function CardInspectModal({
                       style={{
                         fontSize: "0.74rem",
                         color: charCountOver
-                          ? "#fda4af"
+                          ? "var(--bb-pink)"
                           : remainingChars <= 50
-                            ? "var(--gold-champagne)"
-                            : "var(--ink-muted)",
+                            ? "var(--bb-lime)"
+                            : "var(--bb-ink-muted)",
                       }}
                     >
                       {draftContent.length} / {DECK_COMMENT_MAX_LENGTH}
@@ -978,12 +949,8 @@ export function CardInspectModal({
                     <button
                       type="submit"
                       disabled={submitting || !draftContent.trim() || charCountOver}
-                      className="btn-gold-foil"
-                      style={{
-                        padding: "9px 16px",
-                        fontSize: "0.76rem",
-                        letterSpacing: "0.08em",
-                      }}
+                      className="bb-btn-primary"
+                      style={{ padding: "8px 16px", fontSize: "0.74rem" }}
                     >
                       {submitting
                         ? draftKind === "comment"

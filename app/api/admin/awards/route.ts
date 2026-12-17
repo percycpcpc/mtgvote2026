@@ -19,6 +19,66 @@ const updateAwardsSchema = z.object({
     .min(1),
 });
 
+const createAwardSchema = z.object({
+  title: z.string().trim().min(1, "Category title is required.").max(120),
+  citation: z.string().trim().min(1, "One-line citation is required.").max(240),
+});
+
+export async function POST(request: NextRequest) {
+  try {
+    if (!(await isAdminAuthenticated())) {
+      return NextResponse.json(
+        { error: "Committee Vault authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = createAwardSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid category payload." },
+        { status: 400 }
+      );
+    }
+
+    const { title, citation } = parsed.data;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const agg = await tx.award.aggregate({ _max: { sortOrder: true } });
+      const nextSortOrder = (agg._max.sortOrder ?? 0) + 1;
+
+      const created = await tx.award.create({
+        data: {
+          title,
+          citation,
+          sortOrder: nextSortOrder,
+        },
+      });
+
+      const allAwards = await tx.award.findMany({
+        orderBy: { sortOrder: "asc" },
+      });
+
+      return { created, allAwards };
+    });
+
+    return NextResponse.json(
+      {
+        award: serializeAward(result.created),
+        awards: result.allAwards.map(serializeAward),
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("POST /api/admin/awards failed:", err);
+    return NextResponse.json(
+      { error: "Unable to create award category." },
+      { status: 500 }
+    );
+  }
+}
+
 export async function PUT(request: NextRequest) {
   try {
     if (!(await isAdminAuthenticated())) {

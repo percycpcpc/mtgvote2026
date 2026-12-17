@@ -1,11 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import { useGala } from "./GalaContext";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { AwardHeroBanner } from "./AwardHeroBanner";
-import { DecoDivider, SealedEnvelopeState } from "./Ornaments";
+import {
+  DecoDivider,
+  SealedEnvelopeState,
+  SteppedMeter,
+  getAwardAccent,
+} from "./Ornaments";
 import { dedupeDispatchEvents, describeVoteEvent } from "@/lib/events";
 
 function formatRelativeTime(iso: string): string {
@@ -18,205 +23,301 @@ function formatRelativeTime(iso: string): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function shortCommander(name: string): string {
+  return name.split(",")[0].split("//")[0].trim();
+}
+
 export function LobbyClient() {
-  const {
-    bootstrap,
-    loading,
-    openNominateModal,
-    inspectEntry,
-  } = useGala();
+  const { bootstrap, loading, openNominateModal, inspectEntry } = useGala();
 
   const awards = bootstrap?.awards ?? [];
   const entries = bootstrap?.entries ?? [];
+  const members = bootstrap?.members ?? [];
   const totalsByAward = bootstrap?.totalsByAward ?? {};
   const recentEvents = dedupeDispatchEvents(bootstrap?.recentEvents ?? []);
   const overallLeader = bootstrap?.overallLeader ?? null;
+  const overallStandings = bootstrap?.overallStandings ?? [];
   const overallSealedCount = bootstrap?.overallSealedCount ?? 0;
   const revealThreshold = bootstrap?.revealThreshold ?? 3;
   const votedIds = new Set(bootstrap?.viewerVotedAwardIds ?? []);
+  const sealedBallots = bootstrap?.totalEnvelopesSealed ?? 0;
 
   const nextUnvotedAward =
     awards.find((a) => !votedIds.has(a.id)) ?? awards[0] ?? null;
 
+  // Pick two standout contenders for the hero VS matchup
+  const [vsLeft, vsRight] = useMemo(() => {
+    if (overallStandings.length >= 2) {
+      return [overallStandings[0].entry, overallStandings[1].entry];
+    }
+    if (entries.length >= 2) {
+      return [entries[0], entries[1]];
+    }
+    if (entries.length === 1) {
+      return [entries[0], null];
+    }
+    return [null, null];
+  }, [overallStandings, entries]);
+
+  // Fun salt-meter readout grounded in actual ballot/deck activity (minimum 84% for arcade energy)
+  const saltPct = useMemo(() => {
+    if (entries.length === 0) return 84;
+    const totalUpvotes = Object.values(totalsByAward).reduce(
+      (sum, t) => sum + (t.upvoteCount ?? 0),
+      0
+    );
+    const raw = 78 + Math.min(21, Math.round(sealedBallots * 1.1 + totalUpvotes * 0.7));
+    return Math.min(99, Math.max(84, raw));
+  }, [entries.length, sealedBallots, totalsByAward]);
+
+  const playerCount = members.length || 13;
+
   return (
     <div>
-      {/* COMPACT VELVET MARQUEE HERO */}
-      <section className="stage-hero lobby-hero">
-        <div className="spotlight-cone-left" aria-hidden="true" />
-        <div className="spotlight-cone-right" aria-hidden="true" />
+      {/* SPLIT BRACKET BATTLE HERO */}
+      <section className="bb-lobby-hero">
+        <div className="bb-container">
+          <div className="bb-lobby-hero-grid">
+            <div className="bb-lobby-hero-left">
+              <div className="bb-hero-status tabular-nums">
+                <span className="bb-hero-status-dot" aria-hidden="true" />
+                <span>LIVE</span>
+                <span aria-hidden="true">/</span>
+                <span>COMMANDER CUP</span>
+                <span aria-hidden="true">/</span>
+                <span>{playerCount} PLYR</span>
+                {entries.length > 0 && (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span>{entries.length} DECKS</span>
+                  </>
+                )}
+              </div>
 
-        <div
-          className="gala-container"
-          style={{ position: "relative", zIndex: 3, textAlign: "center" }}
-        >
-          <h1 className="font-marquee text-gold-foil lobby-hero-title">
-            THE 2026 JANKIES
-          </h1>
+              <h1 className="bb-hero-h1">
+                THE 2026 <em>JANKIES</em>
+              </h1>
 
-          <p className="lobby-hero-tagline">
-            Questionable keeps, unforgivable stax, and suspiciously tuned
-            &ldquo;Bracket 2&rdquo; decks.
-          </p>
+              <p className="bb-hero-tagline">
+                {playerCount} friends. Zero chill. Vote for the funniest, saltiest, most
+                unhinged decks of 2026.
+              </p>
 
-          <div className="lobby-hero-actions">
-            {nextUnvotedAward ? (
-              <Link
-                href={`/awards/${nextUnvotedAward.id}`}
-                className="btn-gold-foil lobby-hero-cta"
-              >
-                Start voting
-              </Link>
-            ) : (
-              <a href="#award-plaques" className="btn-gold-foil lobby-hero-cta">
-                Start voting
-              </a>
-            )}
+              <div className="bb-hero-actions">
+                {nextUnvotedAward ? (
+                  <Link
+                    href={`/awards/${nextUnvotedAward.id}`}
+                    className="bb-btn-cta-skew"
+                  >
+                    <span>Start voting →</span>
+                  </Link>
+                ) : (
+                  <a href="#award-plaques" className="bb-btn-cta-skew">
+                    <span>Start voting →</span>
+                  </a>
+                )}
 
-            <Link href="/ceremony" className="lobby-hero-link">
-              View standings →
-            </Link>
+                <Link href="/ceremony" className="bb-hero-text-link">
+                  View standings →
+                </Link>
+              </div>
+            </div>
+
+            {/* RIGHT SIDE: SKEWED VS COMMANDER CARDS + STEPPED SALT METER */}
+            <div className="bb-vs-wrap" aria-label="Featured Deck Matchup">
+              <div className="bb-vs-scene">
+                {vsLeft ? (
+                  <figure
+                    className="bb-vs-card"
+                    onClick={() => inspectEntry(vsLeft)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        inspectEntry(vsLeft);
+                      }
+                    }}
+                    aria-label={`Inspect ${vsLeft.commanderName} piloted by ${vsLeft.owner.name}`}
+                  >
+                    <img src={vsLeft.artCropUrl} alt={vsLeft.commanderName} />
+                    <figcaption>
+                      {vsLeft.owner.name} • {shortCommander(vsLeft.commanderName)}
+                    </figcaption>
+                  </figure>
+                ) : (
+                  <figure className="bb-vs-card" style={{ cursor: "default" }}>
+                    <div
+                      style={{
+                        aspectRatio: "1.53",
+                        backgroundColor: "var(--bb-surface-deep)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: "var(--bb-cyan)",
+                        fontSize: "0.78rem",
+                      }}
+                    >
+                      PLAYER 1
+                    </div>
+                    <figcaption>OPEN SLOT</figcaption>
+                  </figure>
+                )}
+
+                {vsRight ? (
+                  <figure
+                    className="bb-vs-card bb-vs-card--right"
+                    onClick={() => inspectEntry(vsRight)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        inspectEntry(vsRight);
+                      }
+                    }}
+                    aria-label={`Inspect ${vsRight.commanderName} piloted by ${vsRight.owner.name}`}
+                  >
+                    <img src={vsRight.artCropUrl} alt={vsRight.commanderName} />
+                    <figcaption>
+                      {vsRight.owner.name} • {shortCommander(vsRight.commanderName)}
+                    </figcaption>
+                  </figure>
+                ) : (
+                  <figure
+                    className="bb-vs-card bb-vs-card--right"
+                    style={{ cursor: "default" }}
+                  >
+                    <div
+                      style={{
+                        aspectRatio: "1.53",
+                        backgroundColor: "var(--bb-surface-deep)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        color: "var(--bb-pink)",
+                        fontSize: "0.78rem",
+                      }}
+                    >
+                      PLAYER 2
+                    </div>
+                    <figcaption>CHALLENGER</figcaption>
+                  </figure>
+                )}
+
+                <span className="bb-vs-badge" aria-hidden="true">
+                  VS
+                </span>
+              </div>
+
+              <div className="bb-meter-wrap">
+                <div className="bb-meter-label-row tabular-nums">
+                  <span>SALT METER</span>
+                  <span>{saltPct}%</span>
+                </div>
+                <SteppedMeter pct={saltPct} segments={14} tone="lime" />
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <div className="gala-container lobby-content-wrap">
-        {/* 10 AWARD PLAQUES GRID (FIRST IN VIEWPORT) */}
-        <section id="award-plaques" aria-label="The 10 Official Award Categories">
-          <div className="lobby-section-bar">
-            <h2 className="font-display lobby-section-heading">
-              {awards.length || 10} OFFICIAL CATEGORIES
+      <div className="bb-container bb-lobby-content">
+        {/* 11 AWARD CARDS GRID */}
+        <section
+          id="award-plaques"
+          aria-label={`The ${awards.length || 11} Official Award Categories`}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              marginBottom: 16,
+            }}
+          >
+            <h2 className="bb-section-heading" style={{ flex: 1, margin: 0 }}>
+              SELECT AWARD ({awards.length || 11})
             </h2>
             <button
               type="button"
               onClick={() => openNominateModal()}
-              className="lobby-nominate-link"
+              className="bb-btn-secondary"
+              style={{ flexShrink: 0 }}
             >
               + Nominate a deck
             </button>
           </div>
 
           {loading && awards.length === 0 ? (
-            <div className="lobby-plaques-grid">
-              {Array.from({ length: 10 }).map((_, i) => (
+            <div className="bb-awards-grid">
+              {Array.from({ length: 11 }).map((_, i) => (
                 <div
                   key={i}
-                  className="jankies-plaque jankies-plaque--with-banner"
-                  style={{ opacity: 0.55 }}
-                >
-                  <div className="award-hero-frame award-hero-frame--plaque">
-                    <div className="award-hero-media" data-loaded="true" />
-                  </div>
-                  <div style={{ height: 170 }} />
-                </div>
+                  className="bb-award-card"
+                  data-accent={getAwardAccent(i).key}
+                  style={{ minHeight: 132, opacity: 0.5 }}
+                />
               ))}
             </div>
           ) : (
-            <div className="lobby-plaques-grid">
+            <div className="bb-awards-grid">
               {awards.map((award, idx) => {
                 const stats = totalsByAward[award.id];
                 const isSealed = Boolean(stats?.viewerVoted);
                 const leader = stats?.leader ?? null;
+                const accent = getAwardAccent(idx);
 
                 return (
                   <Link
                     key={award.id}
                     href={`/awards/${award.id}`}
-                    className="jankies-plaque jankies-plaque-interactive jankies-plaque--with-banner"
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      justifyContent: "space-between",
-                      height: "100%",
-                    }}
+                    className="bb-award-card"
+                    data-accent={accent.key}
+                    data-sealed={isSealed ? "true" : "false"}
                   >
-                    {/* 16:9 Cinematic Award Hero Banner: priority for first 2 only */}
-                    <AwardHeroBanner
-                      sortOrder={award.sortOrder}
-                      title={award.title}
-                      priority={idx < 2}
-                      variant="plaque"
-                    />
+                    {isSealed && (
+                      <span
+                        className="bb-award-card-check"
+                        title="Ballot sealed"
+                        aria-label="Ballot sealed"
+                      >
+                        ✓
+                      </span>
+                    )}
 
-                    <div
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "space-between",
-                        flex: 1,
-                        padding: "13px 16px 14px",
-                      }}
-                    >
+                    <div className="bb-award-thumb">
+                      <AwardHeroBanner
+                        sortOrder={award.sortOrder}
+                        title={award.title}
+                        priority={idx < 3}
+                        variant="plaque"
+                        accentHex={accent.hex}
+                      />
+                    </div>
+
+                    <div className="bb-award-card-body">
                       <div>
-                        {/* Top bar: Category index + Sealed/Vote badge */}
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            marginBottom: 7,
-                          }}
-                        >
-                          <span
-                            className="font-display tabular-nums"
-                            style={{
-                              fontSize: "0.66rem",
-                              color: "var(--ink-muted)",
-                              letterSpacing: "0.12em",
-                            }}
-                          >
-                            CATEGORY {String(idx + 1).padStart(2, "0")} OF {awards.length}
+                        <div className="bb-award-card-top">
+                          <span className="bb-award-index tabular-nums">
+                            {String(idx + 1).padStart(2, "0")} •{" "}
+                            {isSealed ? "SEALED" : "OPEN"}
                           </span>
-                          {isSealed ? (
-                            <span className="badge-sealed">✓ BALLOT SEALED</span>
-                          ) : (
-                            <span className="badge-vote-now">VOTE NOW</span>
-                          )}
                         </div>
 
-                        {/* Title + Citation */}
-                        <div style={{ margin: "2px 0 12px" }}>
-                          <h3
-                            className="font-display text-gold-foil"
-                            style={{
-                              margin: "0 0 5px",
-                              fontSize: "var(--text-plaque-h2)",
-                              fontWeight: 700,
-                              lineHeight: 1.24,
-                            }}
-                          >
-                            {award.title}
-                          </h3>
-                          <p
-                            style={{
-                              margin: 0,
-                              fontSize: "0.86rem",
-                              color: "var(--ink-linen)",
-                              lineHeight: 1.4,
-                            }}
-                          >
-                            {award.citation}
-                          </p>
-                        </div>
+                        <h3 className="bb-award-title">{award.title}</h3>
+                        <p className="bb-award-citation">{award.citation}</p>
                       </div>
 
-                      {/* Footer: Leader mini-card OR Sealed-envelope status & Enter Stage */}
-                      <div
-                        style={{
-                          paddingTop: 11,
-                          borderTop: "1px solid rgba(201, 162, 39, 0.22)",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 10,
-                        }}
-                      >
+                      <div className="bb-award-footer">
                         {leader ? (
                           <div
                             style={{
                               display: "flex",
                               alignItems: "center",
-                              gap: 8,
+                              gap: 7,
                               minWidth: 0,
                             }}
                           >
@@ -225,20 +326,20 @@ export function LobbyClient() {
                               alt=""
                               loading="lazy"
                               style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 4,
+                                width: 26,
+                                height: 26,
+                                borderRadius: 2,
                                 objectFit: "cover",
-                                border: "1px solid var(--gold-primary)",
+                                border: `1px solid ${accent.hex}`,
                                 flexShrink: 0,
                               }}
                             />
                             <div style={{ minWidth: 0 }}>
                               <div
                                 style={{
-                                  fontSize: "0.78rem",
+                                  fontSize: "0.75rem",
                                   fontWeight: 700,
-                                  color: "var(--ink-ivory)",
+                                  color: "var(--bb-ink)",
                                   whiteSpace: "nowrap",
                                   overflow: "hidden",
                                   textOverflow: "ellipsis",
@@ -249,8 +350,9 @@ export function LobbyClient() {
                               <div
                                 className="tabular-nums"
                                 style={{
-                                  fontSize: "0.7rem",
-                                  color: "var(--gold-champagne)",
+                                  fontSize: "0.68rem",
+                                  color: "var(--bb-lime)",
+                                  fontWeight: 700,
                                 }}
                               >
                                 {leader.totalScore} pts · {stats?.voterCount ?? 0} ballots
@@ -261,30 +363,27 @@ export function LobbyClient() {
                           <span
                             className="tabular-nums"
                             style={{
-                              fontSize: "0.75rem",
-                              color: "var(--ink-muted)",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 5,
-                              minWidth: 0,
+                              fontSize: "0.72rem",
+                              color: "var(--bb-ink-muted)",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
                             }}
                           >
-                            <span aria-hidden="true">🔒</span>
-                            <span>
-                              {(stats?.sealedCount ?? 0) > 0
-                                ? `Sealed · ${stats!.sealedCount} ${
-                                    stats!.sealedCount === 1 ? "deck" : "decks"
-                                  } in vault`
-                                : `Unseals at ${revealThreshold} votes`}
-                            </span>
+                            🔒{" "}
+                            {(stats?.sealedCount ?? 0) > 0
+                              ? `${stats!.sealedCount} ${
+                                  stats!.sealedCount === 1 ? "deck" : "decks"
+                                } locked`
+                              : `Unseals at ${revealThreshold} votes`}
                           </span>
                         )}
 
                         <span
                           className="font-display"
                           style={{
-                            fontSize: "0.7rem",
-                            color: "var(--gold-champagne)",
+                            fontSize: "0.68rem",
+                            color: accent.hex,
                             whiteSpace: "nowrap",
                             flexShrink: 0,
                           }}
@@ -300,21 +399,18 @@ export function LobbyClient() {
           )}
         </section>
 
-        {/* DECK OF THE YEAR SPOTLIGHT (BELOW THE 10 AWARD PLAQUES) */}
-        <section
-          aria-label="Deck of the Year Spotlight"
-          style={{ marginTop: 42 }}
-        >
-          <DecoDivider label="DECK OF THE YEAR — GRAND PRIX" />
+        {/* DECK OF THE YEAR SPOTLIGHT */}
+        <section aria-label="Deck of the Year Spotlight" style={{ marginTop: 42 }}>
+          <DecoDivider label="OVERALL LEADER — DECK OF THE YEAR" />
 
           {entries.length > 0 && overallLeader ? (
             <div
-              className="jankies-plaque"
+              className="bb-panel bb-panel--paper"
               style={{
-                padding: "24px 26px",
+                padding: "22px 24px",
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-                gap: 24,
+                gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
+                gap: 22,
                 alignItems: "center",
               }}
             >
@@ -326,39 +422,30 @@ export function LobbyClient() {
                   colors={overallLeader.entry.colors}
                   setCode={overallLeader.entry.setCode}
                   podiumRank={1}
-                  width={182}
+                  portrait
+                  width={186}
                   onClick={() => inspectEntry(overallLeader.entry)}
                 />
               </div>
 
-              <div style={{ gridColumn: "span 1" }}>
+              <div>
                 <div
                   className="font-display"
                   style={{
                     fontSize: "0.72rem",
-                    color: "var(--gold-primary)",
-                    letterSpacing: "0.14em",
+                    color: "var(--bb-pink-shadow)",
+                    marginBottom: 4,
                   }}
                 >
-                  ★ CURRENT GRAND PRIX FRONT-RUNNER
-                </div>
-                <div
-                  className="font-script"
-                  style={{
-                    fontSize: "1.75rem",
-                    color: "var(--gold-champagne)",
-                    marginTop: 2,
-                  }}
-                >
-                  Deck of the Year Spotlight
+                  ★ CURRENT GRAND PRIX #1
                 </div>
                 <h2
-                  className="font-editorial"
+                  className="font-display"
                   style={{
-                    margin: "4px 0 8px",
-                    fontSize: "clamp(1.35rem, 2.2vw, 1.9rem)",
-                    color: "var(--ink-ivory)",
-                    lineHeight: 1.18,
+                    margin: "0 0 6px",
+                    fontSize: "clamp(1.3rem, 2.3vw, 1.9rem)",
+                    color: "var(--bb-ink-dark)",
+                    lineHeight: 1.12,
                   }}
                 >
                   {overallLeader.entry.deckName || overallLeader.entry.commanderName}
@@ -367,8 +454,9 @@ export function LobbyClient() {
                   <div
                     style={{
                       fontSize: "0.88rem",
-                      color: "var(--gold-champagne)",
-                      marginBottom: 8,
+                      color: "#334c70",
+                      fontWeight: 700,
+                      marginBottom: 10,
                     }}
                   >
                     Commander: {overallLeader.entry.commanderName}
@@ -380,17 +468,27 @@ export function LobbyClient() {
                     display: "flex",
                     flexWrap: "wrap",
                     alignItems: "center",
-                    gap: 10,
+                    gap: 8,
                     marginBottom: 12,
                   }}
                 >
-                  <span className="pilot-chip">
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "4px 10px",
+                      borderRadius: 2,
+                      backgroundColor: "var(--bb-ink-dark)",
+                      color: "var(--bb-ink)",
+                      fontSize: "0.74rem",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                    }}
+                  >
                     <span
                       className="pilot-dot"
-                      style={{
-                        backgroundColor: overallLeader.owner.color,
-                        color: overallLeader.owner.color,
-                      }}
+                      style={{ backgroundColor: overallLeader.owner.color }}
                     />
                     PILOT: {overallLeader.owner.name}
                   </span>
@@ -398,27 +496,28 @@ export function LobbyClient() {
                     className="tabular-nums font-display"
                     style={{
                       padding: "4px 10px",
-                      borderRadius: 4,
-                      background: "rgba(201,162,39,0.18)",
-                      border: "1px solid var(--gold-border-strong)",
-                      color: "var(--gold-pale)",
-                      fontSize: "0.76rem",
-                      fontWeight: 700,
+                      borderRadius: 2,
+                      backgroundColor: "var(--bb-lime)",
+                      border: "1px solid var(--bb-ink-dark)",
+                      color: "var(--bb-ink-dark)",
+                      fontSize: "0.74rem",
                     }}
                   >
-                    {overallLeader.totalScore} PTS · ♥ {overallLeader.upvoteCount}
+                    {overallLeader.totalScore} PTS · 🧂 {overallLeader.upvoteCount}
                   </span>
                   {overallLeader.leadingAwardsCount > 0 && (
                     <span
                       className="tabular-nums"
                       style={{
-                        fontSize: "0.78rem",
-                        color: "var(--accent-holly-light)",
-                        fontWeight: 600,
+                        fontSize: "0.8rem",
+                        color: "#1e3a5f",
+                        fontWeight: 700,
                       }}
                     >
                       Leading {overallLeader.leadingAwardsCount}{" "}
-                      {overallLeader.leadingAwardsCount === 1 ? "category" : "categories"}
+                      {overallLeader.leadingAwardsCount === 1
+                        ? "category"
+                        : "categories"}
                     </span>
                   )}
                 </div>
@@ -427,8 +526,9 @@ export function LobbyClient() {
                   <p
                     style={{
                       margin: "0 0 16px",
-                      fontStyle: "italic",
-                      color: "var(--ink-linen)",
+                      color: "#223450",
+                      fontWeight: 500,
+                      lineHeight: 1.4,
                     }}
                   >
                     &ldquo;{overallLeader.entry.tagline}&rdquo;
@@ -436,14 +536,25 @@ export function LobbyClient() {
                 )}
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                  <Link href="/ceremony" className="btn-gold-foil" style={{ padding: "10px 18px" }}>
-                    View full standings
+                  <Link
+                    href="/ceremony"
+                    className="bb-btn-primary"
+                    style={{ padding: "10px 18px", fontSize: "0.78rem" }}
+                  >
+                    Full standings →
                   </Link>
                   <button
                     type="button"
                     onClick={() => inspectEntry(overallLeader.entry)}
-                    className="btn-velvet-ghost"
-                    style={{ padding: "10px 16px" }}
+                    style={{
+                      padding: "10px 16px",
+                      borderRadius: 2,
+                      backgroundColor: "var(--bb-ink-dark)",
+                      color: "var(--bb-cyan)",
+                      border: "2px solid var(--bb-ink-dark)",
+                      fontFamily: "var(--font-display)",
+                      fontSize: "0.74rem",
+                    }}
                   >
                     Inspect dossier
                   </button>
@@ -452,51 +563,45 @@ export function LobbyClient() {
             </div>
           ) : entries.length > 0 ? (
             <SealedEnvelopeState
-              heading="DECK OF THE YEAR ENVELOPE SEALED"
+              heading="OVERALL LEADER LOCKED"
               sealedCount={overallSealedCount}
               revealThreshold={revealThreshold}
             />
           ) : (
-            <div
-              className="jankies-plaque"
-              style={{ padding: "28px 22px", textAlign: "center" }}
-            >
+            <div className="bb-panel bb-panel--pink" style={{ padding: "28px 22px", textAlign: "center" }}>
               <h2
-                className="font-display text-gold-foil"
-                style={{ margin: "0 0 8px", fontSize: "1.25rem" }}
+                className="font-display"
+                style={{ margin: "0 0 8px", fontSize: "1.2rem", color: "var(--bb-ink)" }}
               >
-                NO DECKS HAVE WALKED THE RED CARPET YET
+                NO DECKS ON THE BRACKET YET
               </h2>
               <p
                 style={{
                   margin: "0 auto 18px",
-                  maxWidth: 500,
-                  color: "var(--ink-linen)",
+                  maxWidth: 480,
+                  color: "var(--bb-ink-soft)",
                   fontSize: "0.92rem",
                 }}
               >
-                Nominate a crime against the format before the Committee intervenes.
-                Just pick a Commander and its Pilot — zero decklist entry required.
+                Throw the first commander onto the ballot. Just pick a card and its
+                pilot — no full decklists needed.
               </p>
               <button
                 type="button"
                 onClick={() => openNominateModal()}
-                className="btn-gold-foil"
+                className="bb-btn-primary"
               >
-                + Nominate the first commander
+                + Nominate the first deck
               </button>
             </div>
           )}
         </section>
 
-        {/* WHISPERS ON THE RED CARPET — LIVE ACTIVITY FEED */}
-        <section
-          aria-label="Whispers on the Red Carpet"
-          style={{ marginTop: 42 }}
-        >
-          <DecoDivider label="WHISPERS ON THE RED CARPET" />
+        {/* LIVE TABLE WIRE */}
+        <section aria-label="Live Voting Feed" style={{ marginTop: 40 }}>
+          <DecoDivider label="TABLE WIRE — RECENT ACTIVITY" />
 
-          <div className="jankies-plaque" style={{ padding: "20px 22px" }}>
+          <div className="bb-panel bb-panel--cyan" style={{ padding: "18px 20px" }}>
             <div
               style={{
                 display: "flex",
@@ -510,53 +615,46 @@ export function LobbyClient() {
               <div>
                 <h3
                   className="font-display"
-                  style={{
-                    margin: 0,
-                    fontSize: "0.95rem",
-                    color: "var(--gold-champagne)",
-                  }}
+                  style={{ margin: 0, fontSize: "0.95rem", color: "var(--bb-ink)" }}
                 >
-                  LIVE ACADEMY DISPATCH
+                  BALLOT FEED
                 </h3>
-                <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
-                  Live whispers from the voting booth — standings unseal once a deck hits{" "}
-                  {revealThreshold} votes.
+                <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
+                  Deck picks stay hidden until a nominee hits {revealThreshold} distinct voters.
                 </p>
               </div>
               <span
+                className="font-display"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
                   fontSize: "0.72rem",
-                  color: "var(--accent-holly-light)",
-                  fontFamily: "var(--font-display)",
-                  letterSpacing: "0.1em",
+                  color: "var(--bb-lime)",
                 }}
               >
                 <span
                   style={{
                     width: 8,
                     height: 8,
-                    borderRadius: "9999px",
-                    background: "var(--accent-holly-light)",
-                    boxShadow: "0 0 8px var(--accent-holly-light)",
+                    borderRadius: 9999,
+                    backgroundColor: "var(--bb-lime)",
                   }}
                 />
-                LIVE WIRE
+                LIVE
               </span>
             </div>
 
             {recentEvents.length === 0 ? (
               <p
                 style={{
-                  margin: "12px 0 6px",
-                  color: "var(--ink-muted)",
+                  margin: "10px 0 4px",
+                  color: "var(--bb-ink-muted)",
                   textAlign: "center",
                   fontSize: "0.9rem",
                 }}
               >
-                The microphones are hot, waiting for the first petty ballot to drop.
+                All quiet at the table — waiting for the first petty ballot to drop.
               </p>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -570,9 +668,9 @@ export function LobbyClient() {
                       justifyContent: "space-between",
                       gap: 8,
                       padding: "9px 12px",
-                      borderRadius: 4,
-                      background: "rgba(20, 9, 11, 0.58)",
-                      border: "1px solid rgba(201, 162, 39, 0.16)",
+                      borderRadius: 2,
+                      backgroundColor: "var(--bb-surface-deep)",
+                      border: "1px solid var(--bb-border-subtle)",
                       fontSize: "0.875rem",
                     }}
                   >
@@ -587,24 +685,21 @@ export function LobbyClient() {
                       <span className="pilot-chip">
                         <span
                           className="pilot-dot"
-                          style={{
-                            backgroundColor: ev.memberColor,
-                            color: ev.memberColor,
-                          }}
+                          style={{ backgroundColor: ev.memberColor }}
                         />
                         {ev.memberName}
                       </span>
-                      <span style={{ color: "var(--ink-ivory)" }}>
+                      <span style={{ color: "var(--bb-ink)" }}>
                         {describeVoteEvent(ev)}
                       </span>
-                      <span style={{ color: "var(--ink-muted)" }}>in</span>
-                      <span style={{ color: "var(--gold-champagne)", fontWeight: 600 }}>
+                      <span style={{ color: "var(--bb-ink-muted)" }}>in</span>
+                      <span style={{ color: "var(--bb-cyan)", fontWeight: 700 }}>
                         {ev.awardTitle}
                       </span>
                     </div>
                     <span
                       className="tabular-nums"
-                      style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}
+                      style={{ fontSize: "0.75rem", color: "var(--bb-ink-muted)" }}
                     >
                       {formatRelativeTime(ev.createdAt)}
                     </span>

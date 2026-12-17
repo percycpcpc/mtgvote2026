@@ -4,19 +4,18 @@ import "./globals.css";
 import { GalaProvider } from "@/components/GalaContext";
 import { GalaHeader } from "@/components/GalaHeader";
 import { GalaFooter } from "@/components/GalaFooter";
-import { SharedSvgDefs } from "@/components/Ornaments";
 
 export const metadata: Metadata = {
-  title: "THE 2026 JANKIES — An Unreasonably Prestigious Commander Gala",
+  title: "THE 2026 JANKIES — Bracket Battle Commander Awards",
   description:
-    "The 2026 end-of-year Commander Awards Gala. Nominate your playgroup's greatest menaces, rank your Top 3, and watch the live ceremony standings shift.",
+    "13 friends. Zero chill. Vote for the funniest, saltiest, most unhinged MTG Commander decks of 2026.",
   icons: {
     icon: "/favicon.svg",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#14090b",
+  themeColor: "#10192e",
   width: "device-width",
   initialScale: 1,
 };
@@ -28,19 +27,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@600;700;800&family=DM+Sans:wght@400;500;700&family=Great+Vibes&family=Playfair+Display:ital,wght@0,600;1,500;1,600&display=swap"
-        />
-      </head>
-      <body className="gala-stage-bg">
-        <SharedSvgDefs />
+      <body className="bb-stage-bg">
         <GalaProvider>
           <GalaHeader />
-          <main className="gala-main">{children}</main>
+          <main className="bb-main">{children}</main>
           <GalaFooter />
         </GalaProvider>
       </body>

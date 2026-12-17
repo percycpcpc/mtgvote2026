@@ -55,6 +55,11 @@ export const SEEDED_AWARDS = [
     title: "MVP (Most Valuable Potato)",
     citation: "Overall 2026 table chaos agent.",
   },
+  {
+    sortOrder: 11,
+    title: "The Longest Turn Deck",
+    citation: "\"Hold on, let me check one more line.\" Most analysis-paralysis turn of 2026.",
+  },
 ];
 
 export const DEMO_COMMANDERS = [

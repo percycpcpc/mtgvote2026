@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { getAwardHeroImage } from "@/lib/award-art";
-import { AwardCategoryIcon, LaurelCrest } from "./Ornaments";
+import { AwardCategoryIcon } from "./Ornaments";
 
 export type AwardHeroBannerVariant = "stage" | "plaque" | "ceremony" | "compact";
 
@@ -11,6 +11,7 @@ export interface AwardHeroBannerProps {
   title?: string;
   priority?: boolean;
   variant?: AwardHeroBannerVariant;
+  accentHex?: string;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -20,6 +21,7 @@ export function AwardHeroBanner({
   title,
   priority = false,
   variant = "stage",
+  accentHex,
   className,
   style,
 }: AwardHeroBannerProps) {
@@ -50,7 +52,7 @@ export function AwardHeroBanner({
           observer.disconnect();
         }
       },
-      { rootMargin: "100px 0px" }
+      { rootMargin: "120px 0px" }
     );
 
     observer.observe(target);
@@ -77,13 +79,11 @@ export function AwardHeroBanner({
       ? `${title} — ${art.alt}`
       : art.alt
     : title
-      ? `${title} category emblem`
-      : `Award category ${sortOrder} emblem`;
+      ? `${title} category badge`
+      : `Award category ${sortOrder} badge`;
 
-  const crestSize =
-    variant === "compact" ? 28 : variant === "plaque" ? 50 : 68;
   const iconSize =
-    variant === "compact" ? 13 : variant === "plaque" ? 24 : 32;
+    variant === "compact" ? 42 : variant === "plaque" ? 72 : 112;
 
   const frameClass = [
     "award-hero-frame",
@@ -93,20 +93,8 @@ export function AwardHeroBanner({
     .filter(Boolean)
     .join(" ");
 
-  const showDiamonds = variant === "stage" || variant === "ceremony";
-
   return (
     <div ref={frameRef} className={frameClass} style={style}>
-      {/* Corner Art-Deco Diamonds on ceremonial stage/ceremony frames only */}
-      {showDiamonds && (
-        <>
-          <span className="award-hero-diamond award-hero-diamond--tl" aria-hidden="true" />
-          <span className="award-hero-diamond award-hero-diamond--tr" aria-hidden="true" />
-          <span className="award-hero-diamond award-hero-diamond--bl" aria-hidden="true" />
-          <span className="award-hero-diamond award-hero-diamond--br" aria-hidden="true" />
-        </>
-      )}
-
       <div
         className="award-hero-media"
         data-lazy={priority ? "false" : "true"}
@@ -114,9 +102,11 @@ export function AwardHeroBanner({
       >
         {showFallback ? (
           <div className="award-hero-fallback" role="img" aria-label={altText}>
-            <LaurelCrest size={crestSize}>
-              <AwardCategoryIcon sortOrder={sortOrder} size={iconSize} />
-            </LaurelCrest>
+            <AwardCategoryIcon
+              sortOrder={sortOrder}
+              size={iconSize}
+              accentHex={accentHex}
+            />
           </div>
         ) : shouldLoad ? (
           <picture className="award-hero-picture">

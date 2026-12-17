@@ -9,7 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ACTOR_STORAGE_KEY, POLL_INTERVAL_MS, SNOW_STORAGE_KEY } from "@/lib/constants";
+import { ACTOR_STORAGE_KEY, POLL_INTERVAL_MS } from "@/lib/constants";
 import type {
   BootstrapResponse,
   EntryDTO,
@@ -37,8 +37,6 @@ interface GalaContextValue {
   loading: boolean;
   actorId: string | null;
   actor: MemberDTO | null;
-  snowEnabled: boolean;
-  toggleSnow: () => void;
   setActorId: (id: string | null) => void;
   refreshBootstrap: (overrideViewerId?: string | null) => Promise<void>;
   addToast: (message: string, kind?: ToastKind, title?: string) => void;
@@ -57,7 +55,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [actorId, setActorIdState] = useState<string | null>(null);
   const [actorHydrated, setActorHydrated] = useState(false);
-  const [snowEnabled, setSnowEnabled] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
@@ -75,13 +72,11 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
   const actorIdRef = useRef<string | null>(null);
   actorIdRef.current = actorId;
 
-  // Hydrate localStorage preferences
+  // Hydrate player selection from localStorage (never auto-opens picker)
   useEffect(() => {
     try {
       const savedActor = window.localStorage.getItem(ACTOR_STORAGE_KEY);
       if (savedActor) setActorIdState(savedActor);
-      const savedSnow = window.localStorage.getItem(SNOW_STORAGE_KEY);
-      if (savedSnow === "on") setSnowEnabled(true);
     } catch {
       // ignore storage errors
     } finally {
@@ -117,7 +112,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       setBootstrap(data);
       setCommentCountOverrides({});
 
-      // If stored actorId no longer exists in DB, clear it so picker opens cleanly
       if (vid && data.members.length > 0 && !data.members.some((m) => m.id === vid)) {
         setActorIdState(null);
         try {
@@ -133,13 +127,11 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Fetch initial bootstrap once actorId hydrated
   useEffect(() => {
     if (!actorHydrated) return;
     void refreshBootstrap(actorId);
   }, [actorHydrated, actorId, refreshBootstrap]);
 
-  // Poll bootstrap every 6s when tab visible
   useEffect(() => {
     if (!actorHydrated) return;
     const timer = window.setInterval(() => {
@@ -168,18 +160,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     [refreshBootstrap]
   );
 
-  const toggleSnow = useCallback(() => {
-    setSnowEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(SNOW_STORAGE_KEY, next ? "on" : "off");
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
   const openProfilePicker = useCallback((prompt?: ProfilePickerPrompt) => {
     const validPrompt =
       prompt && typeof prompt === "object" && !("nativeEvent" in prompt)
@@ -195,7 +175,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       if (!actorIdRef.current) {
         openProfilePicker({
           title: "Who's nominating this deck?",
-          subtitle: "Pick your name so we know who filed the indictment.",
+          subtitle: "Pick your name so we know who threw this deck under the bus.",
           onSuccess: () => {
             nominateCallbackRef.current = onSuccess;
             setNominateOpen(true);
@@ -283,8 +263,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       loading,
       actorId,
       actor,
-      snowEnabled,
-      toggleSnow,
       setActorId,
       refreshBootstrap,
       addToast,
@@ -300,8 +278,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       loading,
       actorId,
       actor,
-      snowEnabled,
-      toggleSnow,
       setActorId,
       refreshBootstrap,
       addToast,
@@ -316,7 +292,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <GalaContext.Provider value={value}>
-      <SnowTinselCanvas enabled={snowEnabled} />
+      <SnowTinselCanvas />
       {children}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <ProfilePickerModal
@@ -332,7 +308,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
           if (cb) {
             cb(member);
           } else {
-            addToast(`Welcome to the red carpet, ${member.name}.`, "success", "VIP Check-In");
+            addToast(`Locked in as ${member.name}. Time to roast some decks.`, "success", "Player Ready");
           }
         }}
         onCreated={async (member) => {
@@ -341,9 +317,9 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
           await refreshBootstrap(member.id);
           setActorId(member.id);
           addToast(
-            `${member.name} has been added to the Academy Guest Roll.`,
+            `${member.name} joined the pod roster.`,
             "success",
-            "New Guest Enrolled"
+            "New Player Added"
           );
           cb?.(member);
         }}
@@ -362,9 +338,9 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
           setNominateOpen(false);
           await refreshBootstrap();
           addToast(
-            `${entry.deckName || entry.commanderName} has been indicted onto the official ballot.`,
+            `${entry.deckName || entry.commanderName} is officially on the ballot.`,
             "success",
-            "Nomination Filed"
+            "Deck Nominated"
           );
           nominateCallbackRef.current?.(entry);
           nominateCallbackRef.current = undefined;

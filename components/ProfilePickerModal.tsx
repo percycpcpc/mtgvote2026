@@ -34,7 +34,6 @@ export function ProfilePickerModal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
-  // Manage Escape key, initial focus, and focus restoration
   useEffect(() => {
     if (open) {
       if (!wasOpenRef.current) {
@@ -87,7 +86,7 @@ export function ProfilePickerModal({
     e.preventDefault();
     const cleaned = name.trim();
     if (!cleaned) {
-      setError("Enter your name to join the roster.");
+      setError("Enter your name to join the pod roster.");
       return;
     }
     setSubmitting(true);
@@ -109,13 +108,13 @@ export function ProfilePickerModal({
         return;
       }
       if (!res.ok || !json.member) {
-        setError(json.error || "Unable to add your name to the guest list.");
+        setError(json.error || "Unable to add your name to the roster.");
         return;
       }
       setName("");
       await onCreated(json.member);
     } catch {
-      setError("Network hiccup at the velvet rope. Please try again.");
+      setError("Connection hiccup — please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -123,7 +122,7 @@ export function ProfilePickerModal({
 
   const heading = title || "Pick your name";
   const subcopy =
-    subtitle || "No passwords — claim your seat to vote or nominate decks.";
+    subtitle || "No passwords needed — claim your seat to vote or nominate decks.";
   const isAddFormVisible = showAddForm || members.length === 0;
 
   return (
@@ -134,7 +133,7 @@ export function ProfilePickerModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.15, ease: "easeOut" }}
+          transition={{ duration: 0.14 }}
           onClick={onClose}
           role="dialog"
           aria-modal="true"
@@ -143,34 +142,33 @@ export function ProfilePickerModal({
           <motion.div
             ref={dialogRef}
             tabIndex={-1}
-            className="jankies-modal-panel"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
+            className="bb-modal-panel"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.14 }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Compact Header + Visible Top-Right Close Button */}
             <div className="picker-header">
               <div style={{ minWidth: 0 }}>
                 <h2
                   id={titleId}
-                  className="font-display text-gold-foil"
+                  className="font-display"
                   style={{
                     margin: 0,
-                    fontSize: "1.12rem",
-                    lineHeight: 1.25,
-                    letterSpacing: "0.06em",
+                    fontSize: "1.18rem",
+                    lineHeight: 1.2,
+                    color: "var(--bb-cyan)",
                   }}
                 >
                   {heading}
                 </h2>
                 <p
                   style={{
-                    margin: "4px 0 0",
-                    color: "var(--ink-linen)",
-                    fontSize: "0.84rem",
-                    lineHeight: 1.35,
+                    margin: "5px 0 0",
+                    color: "var(--bb-ink-soft)",
+                    fontSize: "0.86rem",
+                    lineHeight: 1.38,
                   }}
                 >
                   {subcopy}
@@ -186,9 +184,8 @@ export function ProfilePickerModal({
               </button>
             </div>
 
-            {/* Member Chips Grid */}
             {members.length > 0 && (
-              <div className="picker-chips" role="group" aria-label="Playgroup members">
+              <div className="picker-chips" role="group" aria-label="Playgroup players">
                 {members.map((m) => {
                   const active = m.id === currentActorId;
                   return (
@@ -203,19 +200,17 @@ export function ProfilePickerModal({
                         className="pilot-dot"
                         style={{
                           backgroundColor: m.color,
-                          color: m.color,
-                          border: active ? "1px solid #1a0a0c" : "none",
+                          border: active ? "1px solid #10192e" : "none",
                         }}
                       />
                       <span>{m.name}</span>
-                      {active && <span style={{ fontSize: "0.75rem" }}>✓</span>}
+                      {active && <span style={{ fontSize: "0.78rem" }}>✓</span>}
                     </button>
                   );
                 })}
               </div>
             )}
 
-            {/* Collapsible Add New Player Form */}
             <div className="picker-add-section">
               {!isAddFormVisible ? (
                 <button
@@ -238,11 +233,8 @@ export function ProfilePickerModal({
                   >
                     <label
                       htmlFor="jankies-new-member"
-                      style={{
-                        fontSize: "0.76rem",
-                        fontWeight: 600,
-                        color: "var(--gold-champagne)",
-                      }}
+                      className="bb-label"
+                      style={{ marginBottom: 0, fontSize: "0.68rem" }}
                     >
                       New player name
                     </label>
@@ -256,7 +248,7 @@ export function ProfilePickerModal({
                         style={{
                           background: "transparent",
                           border: "none",
-                          color: "var(--ink-muted)",
+                          color: "var(--bb-ink-muted)",
                           fontSize: "0.76rem",
                           padding: "2px 4px",
                         }}
@@ -274,14 +266,14 @@ export function ProfilePickerModal({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="e.g. Alex, Dave, Sarah..."
-                      className="gala-input"
-                      style={{ flex: 1, minWidth: 0, padding: "9px 12px", fontSize: "0.88rem" }}
+                      className="bb-input"
+                      style={{ flex: 1, minWidth: 0, padding: "8px 11px", fontSize: "0.88rem" }}
                     />
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="btn-gold-foil"
-                      style={{ padding: "9px 16px", fontSize: "0.78rem", flexShrink: 0 }}
+                      className="bb-btn-primary"
+                      style={{ padding: "8px 15px", fontSize: "0.74rem", flexShrink: 0 }}
                     >
                       {submitting ? "Adding..." : "Join"}
                     </button>
@@ -292,7 +284,7 @@ export function ProfilePickerModal({
                       style={{
                         margin: "6px 0 0",
                         fontSize: "0.82rem",
-                        color: "#fda4af",
+                        color: "var(--bb-pink)",
                       }}
                     >
                       {error}
@@ -302,14 +294,13 @@ export function ProfilePickerModal({
               )}
             </div>
 
-            {/* Clear Secondary Escape Always Visible Above the Fold */}
             <div className="picker-footer">
               <button
                 type="button"
                 onClick={onClose}
                 className="picker-continue-btn"
               >
-                Continue browsing / 先睇吓
+                Continue browsing
               </button>
             </div>
           </motion.div>

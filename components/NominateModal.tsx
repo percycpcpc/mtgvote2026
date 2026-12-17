@@ -83,12 +83,12 @@ export function NominateModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!actorId) {
-      setError("Please select your guest profile first.");
+      setError("Pick your player name first.");
       return;
     }
     const cardName = (selectedCard?.name ?? query).trim();
     if (!cardName) {
-      setError("Search and select a Commander card.");
+      setError("Search and pick a Commander card.");
       return;
     }
     if (!ownerId) {
@@ -112,7 +112,7 @@ export function NominateModal({
       });
       const json = (await res.json()) as { entry?: EntryDTO; error?: string };
       if (!res.ok || !json.entry) {
-        setError(json.error || "Unable to indict this commander.");
+        setError(json.error || "Unable to nominate this commander.");
         return;
       }
       setQuery("");
@@ -136,24 +136,20 @@ export function NominateModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
           onClick={handleResetAndClose}
           role="dialog"
           aria-modal="true"
           aria-label="Nominate a Commander Deck"
         >
           <motion.div
-            className="jankies-plaque"
-            initial={{ opacity: 0, scale: 0.94, y: 18 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: "spring", stiffness: 360, damping: 28 }}
+            className="card-inspect-panel"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.15 }}
             onClick={(e) => e.stopPropagation()}
-            style={{
-              width: "min(760px, 100%)",
-              maxHeight: "92vh",
-              overflowY: "auto",
-              padding: "26px 24px 24px",
-            }}
+            style={{ width: "min(740px, 100%)" }}
           >
             <div
               style={{
@@ -165,15 +161,12 @@ export function NominateModal({
               }}
             >
               <div>
-                <div
-                  className="font-script"
-                  style={{ fontSize: "1.5rem", color: "var(--gold-champagne)" }}
-                >
-                  Official Indictment Form
+                <div className="bb-eyebrow" style={{ marginBottom: 4 }}>
+                  NEW CHALLENGER
                 </div>
                 <h2
-                  className="font-display text-gold-foil"
-                  style={{ margin: "2px 0 4px", fontSize: "1.4rem" }}
+                  className="font-display"
+                  style={{ margin: "0 0 4px", fontSize: "1.35rem", color: "var(--bb-ink)" }}
                 >
                   NOMINATE A COMMANDER DECK
                 </h2>
@@ -181,19 +174,19 @@ export function NominateModal({
                   style={{
                     margin: 0,
                     fontSize: "0.86rem",
-                    color: "var(--ink-linen)",
+                    color: "var(--bb-ink-soft)",
                   }}
                 >
-                  Just Commander + Pilot. No decklist required — nobody has time for that.
+                  Just Commander + Pilot. No full decklist required — nobody has time for that.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleResetAndClose}
-                className="btn-velvet-ghost"
-                style={{ padding: "6px 12px", fontSize: "0.75rem" }}
+                className="bb-btn-secondary"
+                style={{ padding: "6px 11px", fontSize: "0.72rem" }}
               >
-                CLOSE ×
+                Close ×
               </button>
             </div>
 
@@ -201,15 +194,15 @@ export function NominateModal({
               onSubmit={handleSubmit}
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: 22,
+                gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+                gap: 20,
                 alignItems: "start",
               }}
             >
               <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                 {/* Scryfall Commander Autocomplete */}
                 <div style={{ position: "relative" }}>
-                  <label htmlFor="nominate-commander" className="gala-label">
+                  <label htmlFor="nominate-commander" className="bb-label">
                     Commander Card (Scryfall Search)
                   </label>
                   <input
@@ -220,8 +213,8 @@ export function NominateModal({
                       setQuery(e.target.value);
                       setSelectedCard(null);
                     }}
-                    placeholder="Start typing e.g. Tergrid, Atraxa, Yuriko..."
-                    className="gala-input"
+                    placeholder="Start typing e.g. Nadu, Winota, Tergrid..."
+                    className="bb-input"
                     autoComplete="off"
                   />
                   {searching && (
@@ -229,10 +222,10 @@ export function NominateModal({
                       style={{
                         marginTop: 5,
                         fontSize: "0.78rem",
-                        color: "var(--gold-champagne)",
+                        color: "var(--bb-cyan)",
                       }}
                     >
-                      Consulting the Scryfall archives...
+                      Searching Scryfall...
                     </div>
                   )}
 
@@ -245,12 +238,12 @@ export function NominateModal({
                         right: 0,
                         top: "calc(100% + 4px)",
                         zIndex: 25,
-                        maxHeight: 260,
+                        maxHeight: 250,
                         overflowY: "auto",
-                        background: "#1a080b",
-                        border: "1px solid var(--gold-border-strong)",
-                        borderRadius: 6,
-                        boxShadow: "0 18px 36px rgba(0,0,0,0.9)",
+                        backgroundColor: "var(--bb-surface-deep)",
+                        border: "2px solid var(--bb-cyan)",
+                        borderRadius: 2,
+                        boxShadow: "4px 4px 0 var(--bb-pink)",
                       }}
                     >
                       {suggestions.map((s) => (
@@ -272,7 +265,7 @@ export function NominateModal({
                             padding: "8px 10px",
                             background: "transparent",
                             border: "none",
-                            borderBottom: "1px solid rgba(201,162,39,0.16)",
+                            borderBottom: "1px solid var(--bb-border-subtle)",
                             textAlign: "left",
                           }}
                         >
@@ -283,8 +276,8 @@ export function NominateModal({
                               width: 44,
                               height: 34,
                               objectFit: "cover",
-                              borderRadius: 4,
-                              border: "1px solid var(--gold-border-subtle)",
+                              borderRadius: 2,
+                              border: "1px solid var(--bb-border)",
                               flexShrink: 0,
                             }}
                           />
@@ -292,8 +285,8 @@ export function NominateModal({
                             <div
                               style={{
                                 fontWeight: 700,
-                                fontSize: "0.88rem",
-                                color: "var(--ink-ivory)",
+                                fontSize: "0.86rem",
+                                color: "var(--bb-ink)",
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
@@ -304,7 +297,7 @@ export function NominateModal({
                             <div
                               style={{
                                 fontSize: "0.72rem",
-                                color: "var(--ink-muted)",
+                                color: "var(--bb-ink-muted)",
                                 whiteSpace: "nowrap",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
@@ -322,17 +315,21 @@ export function NominateModal({
 
                 {/* Pilot / Owner Picker */}
                 <div>
-                  <label htmlFor="nominate-owner" className="gala-label">
+                  <label htmlFor="nominate-owner" className="bb-label">
                     Deck Pilot (Owner)
                   </label>
                   <select
                     id="nominate-owner"
                     value={ownerId}
                     onChange={(e) => setOwnerId(e.target.value)}
-                    className="gala-select"
+                    className="bb-select"
                   >
                     {members.map((m) => (
-                      <option key={m.id} value={m.id} style={{ background: "#1a080b" }}>
+                      <option
+                        key={m.id}
+                        value={m.id}
+                        style={{ backgroundColor: "#10192e" }}
+                      >
                         {m.name} {m.id === actorId ? "(You)" : ""}
                       </option>
                     ))}
@@ -341,16 +338,16 @@ export function NominateModal({
                     style={{
                       marginTop: 4,
                       fontSize: "0.75rem",
-                      color: "var(--ink-muted)",
+                      color: "var(--bb-ink-muted)",
                     }}
                   >
-                    You may nominate a friend&rsquo;s deck on their behalf.
+                    You can nominate a friend&rsquo;s deck on their behalf.
                   </div>
                 </div>
 
                 {/* Optional Deck Nickname */}
                 <div>
-                  <label htmlFor="nominate-deckname" className="gala-label">
+                  <label htmlFor="nominate-deckname" className="bb-label">
                     Deck Nickname (Optional)
                   </label>
                   <input
@@ -359,15 +356,15 @@ export function NominateModal({
                     maxLength={80}
                     value={deckName}
                     onChange={(e) => setDeckName(e.target.value)}
-                    placeholder="e.g. Dave's Blue Nightmare, Chair Tribal..."
-                    className="gala-input"
+                    placeholder="e.g. Definitely Bracket 2, Chair Tribal..."
+                    className="bb-input"
                   />
                 </div>
 
                 {/* Optional Roast Tagline */}
                 <div>
-                  <label htmlFor="nominate-tagline" className="gala-label">
-                    Roast Tagline / Indictment (Optional, max 160 chars)
+                  <label htmlFor="nominate-tagline" className="bb-label">
+                    Roast Tagline (Optional, max 160 chars)
                   </label>
                   <textarea
                     id="nominate-tagline"
@@ -376,14 +373,14 @@ export function NominateModal({
                     value={tagline}
                     onChange={(e) => setTagline(e.target.value)}
                     placeholder='e.g. "Swore it was a precon right before Turn 3 Winter Orb."'
-                    className="gala-textarea"
+                    className="bb-textarea"
                   />
                   <div
                     className="tabular-nums"
                     style={{
                       textAlign: "right",
                       fontSize: "0.72rem",
-                      color: "var(--ink-muted)",
+                      color: "var(--bb-ink-muted)",
                     }}
                   >
                     {tagline.length}/160
@@ -396,11 +393,12 @@ export function NominateModal({
                     style={{
                       margin: 0,
                       padding: "8px 10px",
-                      borderRadius: 4,
-                      background: "rgba(190,18,60,0.22)",
-                      border: "1px solid rgba(225,29,72,0.55)",
-                      color: "#fecdd3",
-                      fontSize: "0.85rem",
+                      borderRadius: 2,
+                      backgroundColor: "var(--bb-surface-deep)",
+                      border: "1px solid var(--bb-pink)",
+                      color: "var(--bb-pink)",
+                      fontSize: "0.84rem",
+                      fontWeight: 600,
                     }}
                   >
                     {error}
@@ -410,25 +408,25 @@ export function NominateModal({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="btn-gold-foil"
+                  className="bb-btn-primary"
                   style={{ width: "100%", marginTop: 4 }}
                 >
-                  {submitting ? "ENGRAVING PLAQUE..." : "INDICT THIS COMMANDER"}
+                  {submitting ? "ADDING DECK..." : "ADD TO BRACKET →"}
                 </button>
               </div>
 
-              {/* Live Ornate Card Preview */}
+              {/* Live Card Preview */}
               <div
                 style={{
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
                   justifyContent: "center",
-                  padding: "14px 10px",
-                  borderRadius: 6,
-                  background: "rgba(20, 9, 11, 0.55)",
-                  border: "1px dashed var(--gold-border-subtle)",
-                  minHeight: 310,
+                  padding: "16px 12px",
+                  borderRadius: 2,
+                  backgroundColor: "var(--bb-surface-deep)",
+                  border: "1px dashed var(--bb-border)",
+                  minHeight: 280,
                 }}
               >
                 {selectedCard ? (
@@ -439,40 +437,42 @@ export function NominateModal({
                       artCropUrl={selectedCard.artCropUrl}
                       colors={selectedCard.colors}
                       setCode={selectedCard.setCode}
-                      width={210}
+                      portrait
+                      width={205}
                     />
                     <div
+                      className="font-display"
                       style={{
                         marginTop: 12,
                         textAlign: "center",
-                        fontSize: "0.82rem",
-                        color: "var(--gold-champagne)",
+                        fontSize: "0.74rem",
+                        color: "var(--bb-lime)",
                       }}
                     >
-                      Ready to walk the Red Carpet
+                      READY FOR THE BRACKET
                     </div>
                   </>
                 ) : (
                   <div
                     style={{
                       textAlign: "center",
-                      color: "var(--ink-muted)",
-                      padding: "20px 14px",
+                      color: "var(--bb-ink-muted)",
+                      padding: "18px 12px",
                     }}
                   >
                     <div
                       className="font-display"
                       style={{
-                        fontSize: "0.8rem",
-                        color: "var(--gold-primary)",
+                        fontSize: "0.82rem",
+                        color: "var(--bb-cyan)",
                         marginBottom: 8,
                       }}
                     >
-                      AWAITING COMMANDER ART
+                      CARD PREVIEW
                     </div>
-                    <p style={{ margin: 0, fontSize: "0.86rem", lineHeight: 1.5 }}>
-                      Search any legendary creature or commander above to preview its
-                      3D gold-foil gala portrait.
+                    <p style={{ margin: 0, fontSize: "0.86rem", lineHeight: 1.48 }}>
+                      Search any legendary creature or commander to preview its Scryfall
+                      art crop before adding it.
                     </p>
                   </div>
                 )}
