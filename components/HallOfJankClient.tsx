@@ -1,10 +1,14 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { MANA_COLORS } from "@/lib/constants";
+import { seededShuffle } from "@/lib/shuffle";
 import type { EntryDTO } from "@/lib/types";
 import { useGala } from "./GalaContext";
+import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
+import { ScrollableTabStrip } from "./ScrollableTabStrip";
 import { DecoDivider, LaurelCrest, ManaPipBadges } from "./Ornaments";
 
 export function HallOfJankClient() {
@@ -18,6 +22,7 @@ export function HallOfJankClient() {
     getOverallForEntry,
   } = useGala();
 
+  const [selectedAwardId, setSelectedAwardId] = useState<string>("all");
   const [selectedOwnerId, setSelectedOwnerId] = useState<string>("all");
   const [selectedColors, setSelectedColors] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -34,8 +39,27 @@ export function HallOfJankClient() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const members = bootstrap?.members ?? [];
-  const entries = bootstrap?.entries ?? [];
+  const awards = useMemo(() => bootstrap?.awards ?? [], [bootstrap?.awards]);
+  const entries = useMemo(() => bootstrap?.entries ?? [], [bootstrap?.entries]);
+  const totalsByAward = bootstrap?.totalsByAward ?? {};
+  const revealThreshold = bootstrap?.revealThreshold ?? 3;
   const isAdmin = Boolean(bootstrap?.isAdmin);
+
+  const selectedAward = useMemo(
+    () =>
+      selectedAwardId === "all"
+        ? null
+        : awards.find((a) => a.id === selectedAwardId) ?? null,
+    [awards, selectedAwardId]
+  );
+
+  const shuffledEntries = useMemo(() => {
+    const seed =
+      selectedAwardId === "all"
+        ? `hall:${actorId ?? "guest"}`
+        : `${selectedAwardId}:${actorId ?? "guest"}`;
+    return seededShuffle(entries, seed);
+  }, [entries, selectedAwardId, actorId]);
 
   const toggleColorFilter = (code: string) => {
     setSelectedColors((prev) =>
@@ -45,7 +69,7 @@ export function HallOfJankClient() {
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entries.filter((entry) => {
+    return shuffledEntries.filter((entry) => {
       if (selectedOwnerId !== "all" && entry.ownerId !== selectedOwnerId) {
         return false;
       }
@@ -61,7 +85,7 @@ export function HallOfJankClient() {
       }
       return true;
     });
-  }, [entries, selectedOwnerId, selectedColors, search]);
+  }, [shuffledEntries, selectedOwnerId, selectedColors, search]);
 
   const canManage = (entry: EntryDTO) =>
     isAdmin ||
@@ -259,6 +283,54 @@ export function HallOfJankClient() {
             </div>
           </div>
 
+          {/* Category Filter Strip */}
+          {awards.length > 0 && (
+            <ScrollableTabStrip
+              activeKey={selectedAwardId}
+              itemCount={awards.length + 1}
+              role="tablist"
+              ariaLabel="Hall of Jank Category Showcase"
+              trackClassName="ceremony-tabs"
+              headerLeft={
+                <span
+                  className="font-display"
+                  style={{ fontSize: "0.7rem", color: "var(--ink-muted)" }}
+                >
+                  CATEGORY SHOWCASE:
+                </span>
+              }
+              hintLabel="Scroll categories"
+              prevLabel="Scroll categories left"
+              nextLabel="Scroll categories right"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedAwardId === "all"}
+                onClick={() => setSelectedAwardId("all")}
+                className="ceremony-tab"
+                data-active={selectedAwardId === "all" ? "true" : "false"}
+                style={{ padding: "5px 12px" }}
+              >
+                ALL CATEGORIES
+              </button>
+              {awards.map((award, idx) => (
+                <button
+                  key={award.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedAwardId === award.id}
+                  onClick={() => setSelectedAwardId(award.id)}
+                  className="ceremony-tab"
+                  data-active={selectedAwardId === award.id ? "true" : "false"}
+                  style={{ padding: "5px 12px" }}
+                >
+                  {idx + 1}. {award.title}
+                </button>
+              ))}
+            </ScrollableTabStrip>
+          )}
+
           {/* Pilot Chips */}
           {members.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
@@ -306,6 +378,89 @@ export function HallOfJankClient() {
             </div>
           )}
         </div>
+
+        {selectedAward && (
+          <div
+            className="jankies-plaque"
+            style={{
+              padding: "18px 20px",
+              marginBottom: 24,
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: 20,
+              alignItems: "center",
+            }}
+          >
+            <AwardHeroBanner
+              sortOrder={selectedAward.sortOrder}
+              title={selectedAward.title}
+              variant="ceremony"
+              style={{ maxWidth: 460, margin: "0 auto" }}
+            />
+            <div>
+              <div
+                className="font-display tabular-nums"
+                style={{
+                  fontSize: "0.68rem",
+                  color: "var(--gold-primary)",
+                  letterSpacing: "0.14em",
+                  marginBottom: 4,
+                }}
+              >
+                CATEGORY {String(selectedAward.sortOrder).padStart(2, "0")} OF {awards.length}
+              </div>
+              <h2
+                className="font-marquee text-gold-foil"
+                style={{
+                  margin: "0 0 8px",
+                  fontSize: "clamp(1.25rem, 2vw, 1.7rem)",
+                  fontWeight: 900,
+                }}
+              >
+                {selectedAward.title}
+              </h2>
+              <p
+                className="font-editorial"
+                style={{
+                  margin: "0 0 14px",
+                  fontStyle: "italic",
+                  color: "var(--ink-linen)",
+                  fontSize: "0.95rem",
+                }}
+              >
+                {selectedAward.citation}
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+                <Link
+                  href={`/awards/${selectedAward.id}`}
+                  className="btn-gold-foil"
+                  style={{ padding: "9px 16px", fontSize: "0.74rem" }}
+                >
+                  VOTE IN THIS CATEGORY →
+                </Link>
+                {(() => {
+                  const stats = totalsByAward[selectedAward.id];
+                  if (stats?.leader) {
+                    return (
+                      <span
+                        className="tabular-nums"
+                        style={{ fontSize: "0.78rem", color: "var(--gold-champagne)" }}
+                      >
+                        1st: {stats.leader.deckName || stats.leader.commanderName} (
+                        {stats.leader.totalScore} pts)
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="badge-sealed-tally">
+                      🔒 Envelope sealed — unseals at {revealThreshold} votes
+                    </span>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
 
         <DecoDivider label={`SHOWING ${filteredEntries.length} OF ${entries.length} DECKS`} />
 
@@ -424,15 +579,35 @@ export function HallOfJankClient() {
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
                         fontSize: "0.76rem",
                         color: "var(--ink-muted)",
                         marginTop: 8,
                       }}
                     >
                       <span>Submitted by {entry.submittedBy.name}</span>
-                      <span style={{ color: "var(--gold-champagne)", fontWeight: 700 }}>
-                        {overall?.totalScore ?? 0} pts • ♥ {overall?.upvoteCount ?? 0}
-                      </span>
+                      {selectedAward ? (
+                        (() => {
+                          const catScore = overall?.awardBreakdown.find(
+                            (b) => b.awardId === selectedAward.id
+                          );
+                          return catScore ? (
+                            <span style={{ color: "var(--gold-champagne)", fontWeight: 700 }}>
+                              #{catScore.position} • {catScore.totalScore} pts • ♥{" "}
+                              {catScore.upvoteCount}
+                            </span>
+                          ) : (
+                            <span className="badge-sealed-tally">🔒 Sealed</span>
+                          );
+                        })()
+                      ) : overall && overall.totalScore > 0 ? (
+                        <span style={{ color: "var(--gold-champagne)", fontWeight: 700 }}>
+                          {overall.totalScore} pts • ♥ {overall.upvoteCount}
+                        </span>
+                      ) : (
+                        <span className="badge-sealed-tally">🔒 Sealed</span>
+                      )}
                     </div>
                   </div>
 

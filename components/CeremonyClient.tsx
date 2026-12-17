@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { POLL_INTERVAL_MS } from "@/lib/constants";
+import { AWARD_REVEAL_THRESHOLD, POLL_INTERVAL_MS } from "@/lib/constants";
 import type {
   AwardStandingDTO,
   CeremonyResponse,
@@ -11,13 +11,16 @@ import type {
   OverallStandingDTO,
 } from "@/lib/types";
 import { useGala } from "./GalaContext";
+import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
+import { ScrollableTabStrip } from "./ScrollableTabStrip";
 import { fireBallotConfetti } from "./SnowTinselCanvas";
 import {
-  AwardCategoryIcon,
   DecoDivider,
   JankyChaliceTrophy,
   LaurelCrest,
+  SealedEnvelopeState,
+  SealedMoreNote,
 } from "./Ornaments";
 
 type TabId = "overall" | string;
@@ -114,6 +117,13 @@ export function CeremonyClient() {
   const isChristmasTree = Boolean(
     activeBoard?.award.title.toLowerCase().includes("christmas tree")
   );
+
+  const activeSealedCount =
+    activeTab === "overall"
+      ? (data?.overallSealedCount ?? 0)
+      : (activeBoard?.sealedCount ?? 0);
+  const revealThreshold = data?.revealThreshold ?? AWARD_REVEAL_THRESHOLD;
+  const totalEntries = data?.totalEntries ?? 0;
 
   const top3 = unifiedStandings.slice(0, 3);
   const maxScore = Math.max(1, unifiedStandings[0]?.totalScore ?? 1);
@@ -222,7 +232,16 @@ export function CeremonyClient() {
             </div>
           </div>
 
-          <div className="ceremony-tabs" role="tablist" aria-label="Ceremony Categories">
+          <ScrollableTabStrip
+            activeKey={activeTab}
+            itemCount={(data?.awards ?? []).length + 1}
+            role="tablist"
+            ariaLabel="Ceremony Categories"
+            trackClassName="ceremony-tabs"
+            hintLabel="Scroll categories"
+            prevLabel="Scroll categories left"
+            nextLabel="Scroll categories right"
+          >
             <button
               type="button"
               role="tab"
@@ -246,7 +265,7 @@ export function CeremonyClient() {
                 {idx + 1}. {board.award.title}
               </button>
             ))}
-          </div>
+          </ScrollableTabStrip>
         </div>
       </div>
 
@@ -262,23 +281,28 @@ export function CeremonyClient() {
 
         <div className="gala-container" style={{ position: "relative", zIndex: 3 }}>
           <div style={{ textAlign: "center", marginBottom: 30 }}>
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 14,
-                marginBottom: 6,
-              }}
-            >
-              <LaurelCrest size={56}>
-                {activeBoard ? (
-                  <AwardCategoryIcon sortOrder={activeBoard.award.sortOrder} size={26} />
-                ) : (
+            {activeBoard ? (
+              <AwardHeroBanner
+                sortOrder={activeBoard.award.sortOrder}
+                title={activeBoard.award.title}
+                priority
+                variant="ceremony"
+              />
+            ) : (
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 14,
+                  marginBottom: 6,
+                }}
+              >
+                <LaurelCrest size={56}>
                   <JankyChaliceTrophy size={34} />
-                )}
-              </LaurelCrest>
-            </div>
+                </LaurelCrest>
+              </div>
+            )}
 
             <div
               className="font-script"
@@ -291,11 +315,11 @@ export function CeremonyClient() {
             </div>
 
             <h1
-              className="font-display text-gold-foil"
+              className="font-marquee text-gold-foil"
               style={{
                 margin: "4px auto 8px",
                 fontSize: "var(--text-stage-h1)",
-                fontWeight: 800,
+                fontWeight: 900,
                 maxWidth: 920,
               }}
             >
@@ -333,50 +357,84 @@ export function CeremonyClient() {
               POLISHING THE CHALICE...
             </div>
           ) : unifiedStandings.length === 0 ? (
-            <div
-              className="jankies-plaque"
-              style={{ maxWidth: 540, margin: "0 auto", padding: 32, textAlign: "center" }}
-            >
+            totalEntries === 0 ? (
               <div
-                className="font-script"
-                style={{ fontSize: "1.7rem", color: "var(--gold-champagne)" }}
+                className="jankies-plaque"
+                style={{ maxWidth: 540, margin: "0 auto", padding: 32, textAlign: "center" }}
               >
-                The Velvet Rope Awaits
+                <div
+                  className="font-script"
+                  style={{ fontSize: "1.7rem", color: "var(--gold-champagne)" }}
+                >
+                  The Velvet Rope Awaits
+                </div>
+                <p style={{ color: "var(--ink-linen)", margin: "8px 0 18px" }}>
+                  No commanders have been nominated yet. Indict a deck to kick off the ceremony!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openNominateModal(() => void fetchCeremony())}
+                  className="btn-gold-foil"
+                >
+                  + NOMINATE A COMMANDER
+                </button>
               </div>
-              <p style={{ color: "var(--ink-linen)", margin: "8px 0 18px" }}>
-                No commanders have been nominated yet. Indict a deck to kick off the ceremony!
-              </p>
-              <button
-                type="button"
-                onClick={() => openNominateModal(() => void fetchCeremony())}
-                className="btn-gold-foil"
-              >
-                + NOMINATE A COMMANDER
-              </button>
-            </div>
+            ) : (
+              <SealedEnvelopeState
+                sealedCount={activeSealedCount}
+                revealThreshold={revealThreshold}
+                action={
+                  activeBoard ? (
+                    <Link
+                      href={`/awards/${activeBoard.award.id}`}
+                      className="btn-gold-foil"
+                      style={{ padding: "10px 18px" }}
+                    >
+                      CAST YOUR BALLOT IN THIS CATEGORY →
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/"
+                      className="btn-gold-foil"
+                      style={{ padding: "10px 18px" }}
+                    >
+                      CAST YOUR BALLOTS →
+                    </Link>
+                  )
+                }
+              />
+            )
           ) : (
-            <div className="podium-trio">
-              <CeremonyPodiumCard
-                standing={top3[1]}
-                place={2}
-                revealed={isPlaceVisible(2)}
-                extraBling={isChristmasTree}
-                onInspect={inspectEntry}
-              />
-              <CeremonyPodiumCard
-                standing={top3[0]}
-                place={1}
-                revealed={isPlaceVisible(1)}
-                extraBling={isChristmasTree}
-                onInspect={inspectEntry}
-              />
-              <CeremonyPodiumCard
-                standing={top3[2]}
-                place={3}
-                revealed={isPlaceVisible(3)}
-                extraBling={isChristmasTree}
-                onInspect={inspectEntry}
-              />
+            <div>
+              <div className="podium-trio">
+                <CeremonyPodiumCard
+                  standing={top3[1]}
+                  place={2}
+                  revealed={isPlaceVisible(2)}
+                  extraBling={isChristmasTree}
+                  onInspect={inspectEntry}
+                />
+                <CeremonyPodiumCard
+                  standing={top3[0]}
+                  place={1}
+                  revealed={isPlaceVisible(1)}
+                  extraBling={isChristmasTree}
+                  onInspect={inspectEntry}
+                />
+                <CeremonyPodiumCard
+                  standing={top3[2]}
+                  place={3}
+                  revealed={isPlaceVisible(3)}
+                  extraBling={isChristmasTree}
+                  onInspect={inspectEntry}
+                />
+              </div>
+              <div style={{ maxWidth: 620, margin: "14px auto 0" }}>
+                <SealedMoreNote
+                  sealedCount={activeSealedCount}
+                  revealThreshold={revealThreshold}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -555,6 +613,10 @@ export function CeremonyClient() {
                 </table>
               </div>
             )}
+            <SealedMoreNote
+              sealedCount={activeSealedCount}
+              revealThreshold={revealThreshold}
+            />
           </div>
 
           <DecoDivider label="OPEN VOTING — LIVE UPDATES EVERY 6 SECONDS" />
@@ -661,7 +723,7 @@ function CeremonyPodiumCard({
             className="font-display"
             style={{ fontSize: "0.68rem", color: "var(--gold-champagne)" }}
           >
-            {standing ? "ENVELOPE SEALED" : "AWAITING NOMINEE"}
+            {standing ? "ENVELOPE SEALED" : "SEALED SLOT"}
           </span>
         </div>
       )}
@@ -710,7 +772,7 @@ function CeremonyPodiumCard({
           </div>
         ) : (
           <div className="podium-nameplate" style={{ color: "var(--ink-muted)", fontSize: "0.75rem" }}>
-            {standing ? "Ready to Unveil" : "Open Pedestal"}
+            {standing ? "Ready to Unveil" : "Unseals at 3 Votes"}
           </div>
         )}
       </div>

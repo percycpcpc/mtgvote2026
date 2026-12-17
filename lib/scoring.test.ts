@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { AWARD_REVEAL_THRESHOLD } from "./constants";
 import {
   canUpvoteEntry,
   computeAwardStandings,
   computeBallotTransition,
   computeOverallStandings,
   detectSelfVote,
+  partitionAwardStandings,
   pickNextPaletteColor,
   pointsForRank,
   validateBallotRanks,
@@ -208,28 +210,140 @@ describe("computeAwardStandings (scoring math & tie-breaks)", () => {
   });
 });
 
-describe("computeOverallStandings (Deck of the Year)", () => {
+describe("reveal threshold & partitionAwardStandings (3+ supporters)", () => {
+  const e0 = makeEntry("e0", "Zero Votes Deck", memberA, "2026-12-01T09:00:00.000Z");
+  const e1 = makeEntry("e1", "One Vote Deck", memberA, "2026-12-01T10:00:00.000Z");
+  const e2 = makeEntry("e2", "Two Votes Deck", memberB, "2026-12-01T11:00:00.000Z");
+  const e3 = makeEntry("e3", "Three Votes Mixed Deck", memberB, "2026-12-01T12:00:00.000Z");
+
+  it("keeps 0, 1, and 2 supporters sealed and unseals at 3 supporters (including 2 podium + 1 upvote)", () => {
+    expect(AWARD_REVEAL_THRESHOLD).toBe(3);
+
+    const standings = computeAwardStandings(
+      [e0, e1, e2, e3],
+      [
+        // e1: 1 supporter (rank 1 = 3 pts, still sealed!)
+        { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+        // e2: 2 supporters (rank 1 + rank 2 = 5 pts, still sealed!)
+        { awardId: award1.id, entryId: "e2", memberId: "m-1", rank: 1 },
+        { awardId: award1.id, entryId: "e2", memberId: "m-2", rank: 2 },
+        // e3: 2 podium + 1 upvote = 3 supporters (rank 2 + rank 3 + upvote = 4 pts -> REVEALED!)
+        { awardId: award1.id, entryId: "e3", memberId: "m-1", rank: 2 },
+        { awardId: award1.id, entryId: "e3", memberId: "m-2", rank: 3 },
+      ],
+      [
+        { awardId: award1.id, entryId: "e3", memberId: "m-3" },
+      ],
+      award1.id
+    );
+
+    const byId = new Map(standings.map((s) => [s.entry.id, s]));
+    expect(byId.get("e0")?.voteCount).toBe(0);
+    expect(byId.get("e0")?.isRevealed).toBe(false);
+
+    expect(byId.get("e1")?.voteCount).toBe(1);
+    expect(byId.get("e1")?.isRevealed).toBe(false);
+
+    expect(byId.get("e2")?.voteCount).toBe(2);
+    expect(byId.get("e2")?.isRevealed).toBe(false);
+
+    expect(byId.get("e3")?.voteCount).toBe(3);
+    expect(byId.get("e3")?.totalScore).toBe(4);
+    expect(byId.get("e3")?.isRevealed).toBe(true);
+
+    const { revealed, sealedCount } = partitionAwardStandings(standings);
+    expect(revealed.map((s) => s.entry.id)).toEqual(["e3"]);
+    // e1 (1 vote) and e2 (2 votes) are building momentum; e0 (0 votes) is not counted in sealedCount
+    expect(sealedCount).toBe(2);
+  });
+
+  it("unseals at 3 pure upvotes (0 podium + 3 upvotes = 3 supporters)", () => {
+    const standings = computeAwardStandings(
+      [e1],
+      [],
+      [
+        { awardId: award1.id, entryId: "e1", memberId: "m-1" },
+        { awardId: award1.id, entryId: "e1", memberId: "m-2" },
+        { awardId: award1.id, entryId: "e1", memberId: "m-3" },
+      ],
+      award1.id
+    );
+
+    const { revealed, sealedCount } = partitionAwardStandings(standings);
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].voteCount).toBe(3);
+    expect(revealed[0].totalScore).toBe(3);
+    expect(revealed[0].isRevealed).toBe(true);
+    expect(sealedCount).toBe(0);
+  });
+});
+
+describe("computeOverallStandings (Deck of the Year — revealed awards only)", () => {
   const e1 = makeEntry("e1", "Tergrid, God of Fright", memberA, "2026-12-01T10:00:00.000Z");
   const e2 = makeEntry("e2", "Atraxa, Praetors' Voice", memberB, "2026-12-01T11:00:00.000Z");
+  const e3 = makeEntry("e3", "Unrevealed Menace", memberB, "2026-12-01T12:00:00.000Z");
 
-  it("sums podium points and upvotes across all awards", () => {
+  it("accumulates points, upvotes, and leadingAwardsCount only from awards where the entry has 3+ votes", () => {
+    const overall = computeOverallStandings(
+      [e1, e2, e3],
+      [award1, award2],
+      [
+        // Award 1: e1 has 3 supporters (2 podium + 1 upvote = 6 pts) -> REVEALED & leads Award 1
+        { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 }, // 3
+        { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 2 }, // 2
+        // Award 1: e3 has only 2 supporters (rank 1 x2 = 6 pts) -> SEALED, must NOT appear or block e1!
+        { awardId: award1.id, entryId: "e3", memberId: "m-3", rank: 1 }, // 3
+        { awardId: award1.id, entryId: "e3", memberId: "m-4", rank: 1 }, // 3
+        // Award 2: e1 has only 2 supporters (rank 1 + rank 2 = 5 pts) -> SEALED, must be IGNORED in overall!
+        { awardId: award2.id, entryId: "e1", memberId: "m-1", rank: 1 }, // 3
+        { awardId: award2.id, entryId: "e1", memberId: "m-2", rank: 2 }, // 2
+        // Award 2: e2 has 3 supporters (rank 1 + rank 2 + rank 3 = 6 pts) -> REVEALED & leads Award 2
+        { awardId: award2.id, entryId: "e2", memberId: "m-1", rank: 1 }, // 3
+        { awardId: award2.id, entryId: "e2", memberId: "m-2", rank: 2 }, // 2
+        { awardId: award2.id, entryId: "e2", memberId: "m-3", rank: 3 }, // 1
+      ],
+      [
+        // 3rd supporter for e1 in Award 1
+        { awardId: award1.id, entryId: "e1", memberId: "m-3" }, // +1 (total 6 in Award 1)
+        // 1 unrevealed upvote for e2 in Award 1 -> must be IGNORED
+        { awardId: award1.id, entryId: "e2", memberId: "m-4" },
+      ]
+    );
+
+    // e3 has 0 revealed awards so it is completely excluded from overallStandings
+    expect(overall.map((o) => o.entry.id)).toEqual(["e2", "e1"]);
+
+    // e2: 6 podium pts + 0 upvotes = 6 pts (only from Award 2; unrevealed Award 1 upvote ignored)
+    expect(overall[0].entry.id).toBe("e2");
+    expect(overall[0].totalScore).toBe(6);
+    expect(overall[0].podiumPoints).toBe(6);
+    expect(overall[0].upvoteCount).toBe(0);
+    expect(overall[0].leadingAwardsCount).toBe(1);
+    expect(overall[0].awardBreakdown.map((b) => b.awardId)).toEqual([award2.id]);
+
+    // e1: 5 podium pts + 1 upvote = 6 pts (only from Award 1; unrevealed Award 2 ballots ignored)
+    // Loses tie-break to e2 on podiumPoints (5 vs 6)
+    expect(overall[1].entry.id).toBe("e1");
+    expect(overall[1].totalScore).toBe(6);
+    expect(overall[1].podiumPoints).toBe(5);
+    expect(overall[1].upvoteCount).toBe(1);
+    expect(overall[1].leadingAwardsCount).toBe(1);
+    expect(overall[1].awardBreakdown.map((b) => b.awardId)).toEqual([award1.id]);
+  });
+
+  it("returns an empty array when no entry has reached 3 votes in any award", () => {
     const overall = computeOverallStandings(
       [e1, e2],
       [award1, award2],
       [
-        { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 }, // 3
-        { awardId: award2.id, entryId: "e1", memberId: "m-2", rank: 2 }, // 2
-        { awardId: award2.id, entryId: "e2", memberId: "m-1", rank: 1 }, // 3
+        { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+        { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 1 },
+        { awardId: award2.id, entryId: "e2", memberId: "m-1", rank: 1 },
       ],
-      [{ awardId: award1.id, entryId: "e2", memberId: "m-2" }] // 1
+      [{ awardId: award2.id, entryId: "e2", memberId: "m-2" }]
     );
 
-    expect(overall[0].entry.id).toBe("e1");
-    expect(overall[0].totalScore).toBe(5);
-    expect(overall[0].leadingAwardsCount).toBe(1);
-    expect(overall[1].entry.id).toBe("e2");
-    expect(overall[1].totalScore).toBe(4);
-    expect(overall[1].leadingAwardsCount).toBe(1);
+    expect(overall).toEqual([]);
   });
 });
 

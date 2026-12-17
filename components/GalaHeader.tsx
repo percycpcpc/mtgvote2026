@@ -6,24 +6,24 @@ import { usePathname } from "next/navigation";
 import { COPY } from "@/lib/constants";
 import { useGala } from "./GalaContext";
 import { LaurelCrest, TinselSwagValance } from "./Ornaments";
+import { ScrollableTabStrip } from "./ScrollableTabStrip";
 
 function formatEventTicker(ev: {
   memberName: string;
   action: string;
-  commanderName: string;
   awardTitle: string;
 }): string {
   switch (ev.action) {
     case "rank_1":
-      return `${ev.memberName} crowned ${ev.commanderName} #1 in ${ev.awardTitle}`;
+      return `${ev.memberName} sealed a ballot in ${ev.awardTitle}`;
     case "rank_2":
-      return `${ev.memberName} ranked ${ev.commanderName} #2 in ${ev.awardTitle}`;
     case "rank_3":
-      return `${ev.memberName} slotted ${ev.commanderName} #3 in ${ev.awardTitle}`;
+    case "unrank":
+      return `${ev.memberName} amended a Top 3 in ${ev.awardTitle}`;
     case "upvote":
-      return `${ev.memberName} applauded ${ev.commanderName} in ${ev.awardTitle}`;
+      return `${ev.memberName} dropped Table Salt ♥ in ${ev.awardTitle}`;
     default:
-      return `${ev.memberName} amended their ballot in ${ev.awardTitle}`;
+      return `${ev.memberName} updated their ballot in ${ev.awardTitle}`;
   }
 }
 
@@ -43,10 +43,16 @@ export function GalaHeader() {
           `${bootstrap.totalEnvelopesSealed} BALLOTS SEALED ACROSS ${totalAwards} CATEGORIES`
         );
       }
-      const liveEvents = bootstrap.recentEvents
-        .filter((e) => e.action !== "unrank" && e.action !== "remove_upvote")
-        .slice(0, 4)
-        .map(formatEventTicker);
+      const seenTickerKeys = new Set<string>();
+      const liveEvents: string[] = [];
+      for (const ev of bootstrap.recentEvents) {
+        if (ev.action === "unrank" || ev.action === "remove_upvote") continue;
+        const burstKey = `${ev.memberName}::${ev.awardTitle}::${Math.floor(Date.parse(ev.createdAt) / 5000)}`;
+        if (seenTickerKeys.has(burstKey)) continue;
+        seenTickerKeys.add(burstKey);
+        liveEvents.push(formatEventTicker(ev));
+        if (liveEvents.length >= 4) break;
+      }
       items.push(...liveEvents);
     }
     items.push(...COPY.tickerExtras);
@@ -190,7 +196,18 @@ export function GalaHeader() {
 
       {/* Mobile top sub-navigation on non-stage routes (never collides with mobile ballot dock) */}
       {!isAwardStage && (
-        <nav className="mobile-subnav" aria-label="Mobile Navigation">
+        <ScrollableTabStrip
+          as="nav"
+          ariaLabel="Mobile Navigation"
+          activeKey={pathname}
+          itemCount={4}
+          shellClassName="mobile-subnav-shell"
+          trackClassName="mobile-subnav"
+          prevLabel="Scroll navigation left"
+          nextLabel="Scroll navigation right"
+          compactArrows
+          scrollActiveOnMount
+        >
           {[
             { href: "/", label: "LOBBY", match: (p: string) => p === "/" || p.startsWith("/awards/") },
             { href: "/ceremony", label: "CEREMONY", match: (p: string) => p.startsWith("/ceremony") },
@@ -202,7 +219,8 @@ export function GalaHeader() {
               <Link
                 key={item.href}
                 href={item.href}
-                className="font-display"
+                data-active={active ? "true" : "false"}
+                className="font-display mobile-subnav-pill"
                 style={{
                   padding: "6px 11px",
                   borderRadius: 9999,
@@ -224,7 +242,7 @@ export function GalaHeader() {
               </Link>
             );
           })}
-        </nav>
+        </ScrollableTabStrip>
       )}
 
       {/* Subtle gold tinsel swag draped below header on Lobby & Ceremony */}

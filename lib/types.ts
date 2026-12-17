@@ -45,6 +45,8 @@ export interface AwardStandingDTO {
   rank3Count: number;
   podiumPoints: number;
   upvoteCount: number;
+  voteCount: number;
+  isRevealed: boolean;
   totalScore: number;
   viewerRank: 1 | 2 | 3 | null;
   viewerUpvoted: boolean;
@@ -90,6 +92,8 @@ export interface AwardTotalsDTO {
   voterCount: number;
   upvoteCount: number;
   totalPoints: number;
+  revealedCount: number;
+  sealedCount: number;
   viewerVoted: boolean;
   leader: {
     entryId: string;
@@ -111,6 +115,8 @@ export interface BootstrapResponse {
   totalsByAward: Record<string, AwardTotalsDTO>;
   overallLeader: OverallStandingDTO | null;
   overallStandings: OverallStandingDTO[];
+  overallSealedCount: number;
+  revealThreshold: number;
   viewerVotedAwardIds: string[];
   totalEnvelopesSealed: number;
   isAdmin: boolean;
@@ -122,14 +128,19 @@ export interface AwardResultsResponse {
   totalAwards: number;
   prevAwardId: string | null;
   nextAwardId: string | null;
+  entries: EntryDTO[];
   standings: AwardStandingDTO[];
+  sealedCount: number;
+  revealThreshold: number;
   recentEvents: VoteEventDTO[];
   viewerBallot: BallotRanks;
+  viewerUpvotedEntryIds: string[];
 }
 
 export interface CeremonyAwardBoard {
   award: AwardDTO;
   standings: AwardStandingDTO[];
+  sealedCount: number;
   voterCount: number;
   totalPoints: number;
 }
@@ -137,6 +148,9 @@ export interface CeremonyAwardBoard {
 export interface CeremonyResponse {
   awards: CeremonyAwardBoard[];
   overallStandings: OverallStandingDTO[];
+  overallSealedCount: number;
+  totalEntries: number;
+  revealThreshold: number;
   recentEvents: VoteEventDTO[];
   totalMembers: number;
   activeVoters: number;

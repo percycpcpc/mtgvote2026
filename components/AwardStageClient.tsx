@@ -3,16 +3,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { COPY, POLL_INTERVAL_MS } from "@/lib/constants";
+import { AWARD_REVEAL_THRESHOLD, COPY, POLL_INTERVAL_MS } from "@/lib/constants";
+import { seededShuffle } from "@/lib/shuffle";
 import type {
   AwardResultsResponse,
   AwardStandingDTO,
   BallotRanks,
+  EntryDTO,
 } from "@/lib/types";
 import { useGala } from "./GalaContext";
+import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { fireBallotConfetti } from "./SnowTinselCanvas";
-import { AwardCategoryIcon, DecoDivider, LaurelCrest } from "./Ornaments";
+import { DecoDivider, SealedEnvelopeState, SealedMoreNote } from "./Ornaments";
 
 const EMPTY_BALLOT: BallotRanks = { "1": null, "2": null, "3": null };
 
@@ -22,6 +25,10 @@ function sameBallot(a: BallotRanks, b: BallotRanks): boolean {
 
 function filledCount(b: BallotRanks): number {
   return Number(Boolean(b["1"])) + Number(Boolean(b["2"])) + Number(Boolean(b["3"]));
+}
+
+function rankMedal(rank: 1 | 2 | 3): string {
+  return rank === 1 ? "🥇" : rank === 2 ? "🥈" : "🥉";
 }
 
 export function AwardStageClient({ awardId }: { awardId: string }) {
@@ -44,7 +51,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   const [savingBallot, setSavingBallot] = useState(false);
   const [upvotingIds, setUpvotingIds] = useState<Record<string, boolean>>({});
   const [poppingHeartId, setPoppingHeartId] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<"score" | "name" | "owner">("score");
+  const [sortBy, setSortBy] = useState<"shuffled" | "name" | "owner" | "score">("shuffled");
   const [searchText, setSearchText] = useState("");
   const [mobileLeadersOpen, setMobileLeadersOpen] = useState(false);
   const [dragRank, setDragRank] = useState<"1" | "2" | "3" | null>(null);
@@ -96,40 +103,75 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     return () => window.clearInterval(timer);
   }, [fetchResults]);
 
-  const standings = data?.standings ?? [];
+  const allEntries = useMemo(() => data?.entries ?? [], [data?.entries]);
+  const standings = useMemo(() => data?.standings ?? [], [data?.standings]);
+  const sealedCount = data?.sealedCount ?? 0;
+  const revealThreshold = data?.revealThreshold ?? AWARD_REVEAL_THRESHOLD;
+
   const entryById = useMemo(() => {
+    const map = new Map<string, EntryDTO>();
+    for (const e of allEntries) map.set(e.id, e);
+    return map;
+  }, [allEntries]);
+
+  const revealedByEntryId = useMemo(() => {
     const map = new Map<string, AwardStandingDTO>();
     for (const s of standings) map.set(s.entry.id, s);
     return map;
   }, [standings]);
 
+  const revealedIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    standings.forEach((s, i) => map.set(s.entry.id, i));
+    return map;
+  }, [standings]);
+
+  const viewerUpvotedSet = useMemo(
+    () => new Set(data?.viewerUpvotedEntryIds ?? []),
+    [data?.viewerUpvotedEntryIds]
+  );
+
   const isChristmasTree = Boolean(
     data?.award.title.toLowerCase().includes("christmas tree")
   );
 
-  const filteredStandings = useMemo(() => {
+  // Deterministic seeded shuffle per (awardId, viewer) — polling never reshuffles cards
+  const shuffledEntries = useMemo(
+    () => seededShuffle(allEntries, `${awardId}:${actorId ?? "guest"}`),
+    [allEntries, awardId, actorId]
+  );
+
+  const filteredEntries = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    const list = standings.filter((s) => {
+    const list = shuffledEntries.filter((entry) => {
       if (!q) return true;
       return (
-        s.entry.commanderName.toLowerCase().includes(q) ||
-        s.entry.deckName.toLowerCase().includes(q) ||
-        s.owner.name.toLowerCase().includes(q) ||
-        s.entry.tagline.toLowerCase().includes(q)
+        entry.commanderName.toLowerCase().includes(q) ||
+        entry.deckName.toLowerCase().includes(q) ||
+        entry.owner.name.toLowerCase().includes(q) ||
+        entry.tagline.toLowerCase().includes(q)
       );
     });
     if (sortBy === "name") {
       return [...list].sort((a, b) =>
-        (a.entry.deckName || a.entry.commanderName).localeCompare(
-          b.entry.deckName || b.entry.commanderName
-        )
+        (a.deckName || a.commanderName).localeCompare(b.deckName || b.commanderName)
       );
     }
     if (sortBy === "owner") {
       return [...list].sort((a, b) => a.owner.name.localeCompare(b.owner.name));
     }
+    if (sortBy === "score") {
+      return [...list].sort((a, b) => {
+        const idxA = revealedIndexById.get(a.id);
+        const idxB = revealedIndexById.get(b.id);
+        if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+        if (idxA !== undefined) return -1;
+        if (idxB !== undefined) return 1;
+        return 0; // preserve stable shuffled order for sealed entries
+      });
+    }
     return list;
-  }, [standings, searchText, sortBy]);
+  }, [shuffledEntries, searchText, sortBy, revealedIndexById]);
 
   const top3 = standings.slice(0, 3);
   const maxScore = Math.max(1, standings[0]?.totalScore ?? 1);
@@ -138,6 +180,13 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     if (draft["1"] === entryId) return 1;
     if (draft["2"] === entryId) return 2;
     if (draft["3"] === entryId) return 3;
+    return null;
+  };
+
+  const getSavedRank = (entryId: string): 1 | 2 | 3 | null => {
+    if (savedBallot["1"] === entryId) return 1;
+    if (savedBallot["2"] === entryId) return 2;
+    if (savedBallot["3"] === entryId) return 3;
     return null;
   };
 
@@ -257,17 +306,17 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     }
   };
 
-  const handleToggleUpvote = async (item: AwardStandingDTO) => {
+  const handleToggleUpvote = async (entry: EntryDTO) => {
     if (!actorId) {
       openProfilePicker();
       addToast("Check in with your guest badge before applauding a deck.", "audit");
       return;
     }
 
-    const entryId = item.entry.id;
+    const entryId = entry.id;
     if (upvotingIds[entryId]) return;
 
-    const currentlyUpvoted = item.viewerUpvoted;
+    const currentlyUpvoted = viewerUpvotedSet.has(entryId);
     const prevData = data;
 
     // Optimistic UI update
@@ -279,8 +328,13 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
 
     setData((prev) => {
       if (!prev) return prev;
+      const nextUpvotedIds = currentlyUpvoted
+        ? prev.viewerUpvotedEntryIds.filter((id) => id !== entryId)
+        : Array.from(new Set([...prev.viewerUpvotedEntryIds, entryId]));
+
       return {
         ...prev,
+        viewerUpvotedEntryIds: nextUpvotedIds,
         standings: prev.standings.map((s) => {
           if (s.entry.id !== entryId) return s;
           const delta = currentlyUpvoted ? -1 : 1;
@@ -288,6 +342,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             ...s,
             viewerUpvoted: !currentlyUpvoted,
             upvoteCount: Math.max(0, s.upvoteCount + delta),
+            voteCount: Math.max(0, s.voteCount + delta),
             totalScore: Math.max(0, s.totalScore + delta),
           };
         }),
@@ -308,7 +363,6 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       };
 
       if (!res.ok) {
-        // Rollback optimistic change on 409 or error
         if (prevData) setData(prevData);
         addToast(
           json.error || "Unable to update upvote.",
@@ -323,7 +377,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
         addToast(COPY.selfVoteToast, "audit", "Academy Audit");
       } else if (!currentlyUpvoted && json.newlyCreated) {
         addToast(
-          `Standing ovation of boos recorded for ${item.entry.deckName || item.entry.commanderName}.`,
+          `Standing ovation of boos recorded for ${entry.deckName || entry.commanderName}.`,
           "info",
           "Table Salt Recorded"
         );
@@ -374,10 +428,14 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     (isDirty || (draftFilled > 0 && !hadSavedBallot)) &&
     (draftFilled > 0 || hadSavedBallot);
 
+  const formattedIndex = data?.awardIndex
+    ? String(data.awardIndex).padStart(2, "0")
+    : "—";
+
   return (
     <div className="award-stage-body">
       {/* UPPER THEATRICAL STAGE */}
-      <section className="stage-hero" style={{ padding: "32px 0 40px" }}>
+      <section className="stage-hero" style={{ padding: "24px 0 40px" }}>
         <div className="spotlight-cone-left" aria-hidden="true" />
         <div className="spotlight-cone-right" aria-hidden="true" />
         <div
@@ -393,15 +451,15 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 12,
-              marginBottom: 14,
+              gap: 10,
+              marginBottom: 16,
             }}
           >
             {data?.prevAwardId ? (
               <Link
                 href={`/awards/${data.prevAwardId}`}
                 className="btn-velvet-ghost"
-                style={{ padding: "6px 12px", fontSize: "0.7rem" }}
+                style={{ padding: "7px 12px", fontSize: "0.7rem", whiteSpace: "nowrap" }}
               >
                 ← PREV
               </Link>
@@ -412,19 +470,20 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             <span
               className="font-display tabular-nums"
               style={{
-                fontSize: "0.75rem",
+                fontSize: "0.74rem",
                 color: "var(--gold-champagne)",
                 letterSpacing: "0.16em",
+                textAlign: "center",
               }}
             >
-              CATEGORY {data?.awardIndex ?? "—"} OF {data?.totalAwards ?? 10}
+              CATEGORY {formattedIndex} OF {data?.totalAwards ?? 10}
             </span>
 
             {data?.nextAwardId ? (
               <Link
                 href={`/awards/${data.nextAwardId}`}
                 className="btn-velvet-ghost"
-                style={{ padding: "6px 12px", fontSize: "0.7rem" }}
+                style={{ padding: "7px 12px", fontSize: "0.7rem", whiteSpace: "nowrap" }}
               >
                 NEXT →
               </Link>
@@ -433,19 +492,23 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             )}
           </div>
 
-          {/* Award Title & Citation */}
-          <div style={{ textAlign: "center", marginBottom: 24 }}>
-            <LaurelCrest size={54}>
-              <AwardCategoryIcon sortOrder={data?.award.sortOrder ?? 1} size={24} />
-            </LaurelCrest>
+          {/* Cinematic 16:9 Award Hero Banner */}
+          <AwardHeroBanner
+            sortOrder={data?.award.sortOrder ?? 1}
+            title={data?.award.title}
+            priority
+            variant="stage"
+          />
 
+          {/* Award Title & Citation directly below the banner (keeps artwork unobstructed) */}
+          <div style={{ textAlign: "center", marginBottom: 24 }}>
             <h1
-              className="font-display text-gold-foil"
+              className="font-marquee text-gold-foil"
               style={{
-                margin: "8px auto 8px",
+                margin: "0 auto 10px",
                 fontSize: "var(--text-stage-h1)",
-                fontWeight: 800,
-                maxWidth: 880,
+                fontWeight: 900,
+                maxWidth: 920,
                 lineHeight: 1.14,
               }}
             >
@@ -455,7 +518,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
               className="font-editorial"
               style={{
                 margin: "0 auto 18px",
-                maxWidth: 620,
+                maxWidth: 640,
                 fontSize: "var(--text-subtitle)",
                 fontStyle: "italic",
                 color: "var(--ink-linen)",
@@ -495,8 +558,8 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             </div>
           </div>
 
-          {/* TOP-3 LIVE PODIUM PREVIEW */}
-          {top3.length > 0 && (
+          {/* TOP-3 LIVE PODIUM PREVIEW OR SEALED ENVELOPE STATE */}
+          {top3.length > 0 ? (
             <div
               className="desktop-podium-wrap"
               data-collapsed={mobileLeadersOpen ? "false" : "true"}
@@ -524,20 +587,35 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                   onInspect={inspectEntry}
                 />
               </div>
+              <div style={{ maxWidth: 620, margin: "12px auto 0" }}>
+                <SealedMoreNote
+                  sealedCount={sealedCount}
+                  revealThreshold={revealThreshold}
+                />
+              </div>
             </div>
+          ) : (
+            !loading &&
+            allEntries.length > 0 && (
+              <SealedEnvelopeState
+                sealedCount={sealedCount}
+                revealThreshold={revealThreshold}
+                compact
+              />
+            )
           )}
         </div>
       </section>
 
       {/* LOWER TWO-COLUMN SPLIT: NOMINEES + STICKY BALLOT */}
       <div className="gala-container" style={{ paddingTop: 30 }}>
-        {loading && standings.length === 0 ? (
+        {loading && allEntries.length === 0 ? (
           <div className="jankies-plaque" style={{ padding: 40, textAlign: "center" }}>
             <span className="font-display" style={{ color: "var(--gold-champagne)" }}>
               OPENING THE VELVET CURTAINS...
             </span>
           </div>
-        ) : standings.length === 0 ? (
+        ) : allEntries.length === 0 ? (
           <div
             className="jankies-plaque"
             style={{ padding: "40px 24px", textAlign: "center" }}
@@ -597,10 +675,10 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                       color: "var(--gold-champagne)",
                     }}
                   >
-                    OFFICIAL NOMINEES ({standings.length})
+                    OFFICIAL NOMINEES ({allEntries.length})
                   </h2>
                   <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: "var(--ink-muted)" }}>
-                    Rank your Top 3 (3/2/1 pts) and applaud any other menace (+1 pt ♥).
+                    Shuffled for fair voting — rank your Top 3 (3/2/1 pts) and applaud any other menace (+1 pt ♥).
                   </p>
                 </div>
 
@@ -614,34 +692,46 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                     style={{ width: 175, padding: "7px 11px", fontSize: "0.82rem" }}
                   />
                   <select
-                    aria-label="Sort nominees"
+                    aria-label="Order nominees"
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as "score" | "name" | "owner")}
+                    onChange={(e) =>
+                      setSortBy(
+                        e.target.value as "shuffled" | "name" | "owner" | "score"
+                      )
+                    }
                     className="gala-select"
-                    style={{ width: 140, padding: "7px 10px", fontSize: "0.82rem" }}
+                    style={{ width: 156, padding: "7px 10px", fontSize: "0.82rem" }}
                   >
-                    <option value="score" style={{ background: "#1a080b" }}>
-                      Sort: Live Rank
+                    <option value="shuffled" style={{ background: "#1a080b" }}>
+                      Order: Shuffled
                     </option>
+                    {standings.length > 0 && (
+                      <option value="score" style={{ background: "#1a080b" }}>
+                        Order: Revealed Rank
+                      </option>
+                    )}
                     <option value="name" style={{ background: "#1a080b" }}>
-                      Sort: Deck Name
+                      Order: Deck Name
                     </option>
                     <option value="owner" style={{ background: "#1a080b" }}>
-                      Sort: Pilot
+                      Order: Pilot
                     </option>
                   </select>
                 </div>
               </div>
 
               <div className="nominees-grid">
-                {filteredStandings.map((item) => {
-                  const draftRank = getDraftRank(item.entry.id);
-                  const isOwnDeck = Boolean(actorId && item.owner.id === actorId);
-                  const upvoteLockedBySavedRank = item.viewerRank !== null;
+                {filteredEntries.map((entry) => {
+                  const revealed = revealedByEntryId.get(entry.id) ?? null;
+                  const draftRank = getDraftRank(entry.id);
+                  const savedRank = getSavedRank(entry.id);
+                  const viewerUpvoted = viewerUpvotedSet.has(entry.id);
+                  const isOwnDeck = Boolean(actorId && entry.owner.id === actorId);
+                  const upvoteLockedBySavedRank = savedRank !== null;
 
                   return (
                     <motion.div
-                      key={item.entry.id}
+                      key={entry.id}
                       layout
                       transition={{ type: "spring", stiffness: 360, damping: 30 }}
                       className="jankies-plaque"
@@ -659,17 +749,41 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                     >
                       {/* DESKTOP CARD LAYOUT */}
                       <div className="nominee-card-desktop">
-                        <div style={{ marginBottom: 12 }}>
+                        <div style={{ marginBottom: 12, position: "relative" }}>
                           <CommanderCard3D
-                            commanderName={item.entry.commanderName}
-                            deckName={item.entry.deckName}
-                            artCropUrl={item.entry.artCropUrl}
-                            colors={item.entry.colors}
-                            setCode={item.entry.setCode}
+                            commanderName={entry.commanderName}
+                            deckName={entry.deckName}
+                            artCropUrl={entry.artCropUrl}
+                            colors={entry.colors}
+                            setCode={entry.setCode}
                             podiumRank={draftRank ?? undefined}
                             extraBling={isChristmasTree}
-                            onClick={() => inspectEntry(item.entry)}
+                            onClick={() => inspectEntry(entry)}
                           />
+                          {draftRank !== null && (
+                            <span
+                              className="font-display"
+                              style={{
+                                position: "absolute",
+                                top: -10,
+                                left: "50%",
+                                transform: "translateX(-50%)",
+                                zIndex: 6,
+                                padding: "2px 10px",
+                                borderRadius: 9999,
+                                background: "rgba(20, 9, 11, 0.96)",
+                                border: "1px solid var(--gold-champagne)",
+                                color: "var(--gold-pale)",
+                                fontSize: "0.66rem",
+                                fontWeight: 800,
+                                whiteSpace: "nowrap",
+                                boxShadow: "0 4px 12px rgba(0,0,0,0.8)",
+                                pointerEvents: "none",
+                              }}
+                            >
+                              {rankMedal(draftRank)} YOUR #{draftRank}
+                            </span>
+                          )}
                         </div>
 
                         <div style={{ flex: 1 }}>
@@ -686,24 +800,33 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                               <span
                                 className="pilot-dot"
                                 style={{
-                                  backgroundColor: item.owner.color,
-                                  color: item.owner.color,
+                                  backgroundColor: entry.owner.color,
+                                  color: entry.owner.color,
                                 }}
                               />
-                              {item.owner.name}
+                              {entry.owner.name}
                               {isOwnDeck ? " (YOU)" : ""}
                             </span>
-                            <span
-                              className="tabular-nums"
-                              style={{
-                                fontSize: "0.78rem",
-                                fontWeight: 700,
-                                color: "var(--gold-champagne)",
-                              }}
-                              title="Total points (Podium pts + Upvotes)"
-                            >
-                              {item.totalScore} pts
-                            </span>
+                            {revealed ? (
+                              <span
+                                className="tabular-nums"
+                                style={{
+                                  fontSize: "0.78rem",
+                                  fontWeight: 700,
+                                  color: "var(--gold-champagne)",
+                                }}
+                                title="Total points (Podium pts + Upvotes)"
+                              >
+                                {revealed.totalScore} pts
+                              </span>
+                            ) : (
+                              <span
+                                className="badge-sealed-tally"
+                                title={`Public tally unseals once this deck reaches ${revealThreshold} votes`}
+                              >
+                                🔒 Sealed
+                              </span>
+                            )}
                           </div>
 
                           <h3
@@ -715,10 +838,10 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                               lineHeight: 1.25,
                             }}
                           >
-                            {item.entry.deckName || item.entry.commanderName}
+                            {entry.deckName || entry.commanderName}
                           </h3>
 
-                          {item.entry.tagline && (
+                          {entry.tagline && (
                             <p
                               style={{
                                 margin: "0 0 8px",
@@ -728,21 +851,38 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                                 lineHeight: 1.35,
                               }}
                             >
-                              &ldquo;{item.entry.tagline}&rdquo;
+                              &ldquo;{entry.tagline}&rdquo;
                             </p>
                           )}
 
-                          <div
-                            className="tabular-nums"
-                            style={{
-                              fontSize: "0.72rem",
-                              color: "var(--ink-muted)",
-                              marginBottom: 10,
-                            }}
-                          >
-                            🥇{item.rank1Count} 🥈{item.rank2Count} 🥉{item.rank3Count} · ♥
-                            {item.upvoteCount}
-                          </div>
+                          {revealed ? (
+                            <div
+                              className="tabular-nums"
+                              style={{
+                                fontSize: "0.72rem",
+                                color: "var(--ink-muted)",
+                                marginBottom: 10,
+                              }}
+                            >
+                              🥇{revealed.rank1Count} 🥈{revealed.rank2Count} 🥉
+                              {revealed.rank3Count} · ♥{revealed.upvoteCount}
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                fontSize: "0.72rem",
+                                color: "var(--ink-muted)",
+                                marginBottom: 10,
+                                fontStyle: "italic",
+                              }}
+                            >
+                              {draftRank !== null
+                                ? `${rankMedal(draftRank)} On your ballot • Unseals at ${revealThreshold} votes`
+                                : viewerUpvoted
+                                  ? `♥ Your salt recorded • Unseals at ${revealThreshold} votes`
+                                  : `Public tally unseals at ${revealThreshold} votes`}
+                            </div>
+                          )}
                         </div>
 
                         {/* Action Bar: Heart + #1/#2/#3 */}
@@ -759,19 +899,26 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                           <button
                             type="button"
                             className="heart-btn tabular-nums"
-                            data-active={item.viewerUpvoted ? "true" : "false"}
-                            data-pop={poppingHeartId === item.entry.id ? "true" : "false"}
-                            disabled={Boolean(upvotingIds[item.entry.id])}
+                            data-active={viewerUpvoted ? "true" : "false"}
+                            data-pop={poppingHeartId === entry.id ? "true" : "false"}
+                            aria-pressed={viewerUpvoted}
+                            disabled={Boolean(upvotingIds[entry.id])}
                             title={
                               upvoteLockedBySavedRank
                                 ? "Currently on your saved Top 3 podium"
-                                : "Applaud this monstrosity (+1 pt)"
+                                : viewerUpvoted
+                                  ? "You applauded this deck — click to retract"
+                                  : "Applaud this monstrosity (+1 pt)"
                             }
-                            aria-label={`Applaud ${item.entry.deckName || item.entry.commanderName}`}
-                            onClick={() => void handleToggleUpvote(item)}
+                            aria-label={`Applaud ${entry.deckName || entry.commanderName}`}
+                            onClick={() => void handleToggleUpvote(entry)}
                           >
                             <span>♥</span>
-                            <span>{item.upvoteCount}</span>
+                            {revealed ? (
+                              <span>{revealed.upvoteCount}</span>
+                            ) : viewerUpvoted ? (
+                              <span style={{ fontSize: "0.72rem" }}>✓</span>
+                            ) : null}
                           </button>
 
                           <div style={{ display: "flex", gap: 5 }}>
@@ -782,7 +929,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                                 className="rank-pill"
                                 data-active={draftRank === rank ? "true" : "false"}
                                 aria-pressed={draftRank === rank}
-                                onClick={() => assignRank(item.entry.id, rank)}
+                                onClick={() => assignRank(entry.id, rank)}
                               >
                                 #{rank}
                               </button>
@@ -791,21 +938,38 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                         </div>
                       </div>
 
-                      {/* MOBILE HORIZONTAL-SPLIT CARD LAYOUT (ref-03-mobile-ballot.png) */}
+                      {/* MOBILE HORIZONTAL-SPLIT CARD LAYOUT (390px) */}
                       <div className="nominee-card-mobile">
-                        <div style={{ width: 76, flexShrink: 0 }}>
+                        <div style={{ width: 76, flexShrink: 0, position: "relative" }}>
                           <CommanderCard3D
-                            commanderName={item.entry.commanderName}
-                            deckName={item.entry.deckName}
-                            artCropUrl={item.entry.artCropUrl}
-                            colors={item.entry.colors}
-                            setCode={item.entry.setCode}
+                            commanderName={entry.commanderName}
+                            deckName={entry.deckName}
+                            artCropUrl={entry.artCropUrl}
+                            colors={entry.colors}
+                            setCode={entry.setCode}
                             podiumRank={draftRank ?? undefined}
                             extraBling={isChristmasTree}
                             compact
                             width={76}
-                            onClick={() => inspectEntry(item.entry)}
+                            onClick={() => inspectEntry(entry)}
                           />
+                          {draftRank !== null && (
+                            <span
+                              style={{
+                                position: "absolute",
+                                top: -6,
+                                left: -6,
+                                zIndex: 6,
+                                fontSize: "0.85rem",
+                                lineHeight: 1,
+                                filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.85))",
+                                pointerEvents: "none",
+                              }}
+                              aria-label={`Your rank #${draftRank}`}
+                            >
+                              {rankMedal(draftRank)}
+                            </span>
+                          )}
                         </div>
 
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -818,7 +982,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                               lineHeight: 1.2,
                             }}
                           >
-                            {item.entry.deckName || item.entry.commanderName}
+                            {entry.deckName || entry.commanderName}
                           </h3>
                           <div
                             style={{
@@ -833,22 +997,26 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                               <span
                                 className="pilot-dot"
                                 style={{
-                                  backgroundColor: item.owner.color,
-                                  color: item.owner.color,
+                                  backgroundColor: entry.owner.color,
+                                  color: entry.owner.color,
                                 }}
                               />
-                              PILOT: {item.owner.name}
+                              PILOT: {entry.owner.name}
                             </span>
-                            <span
-                              className="tabular-nums"
-                              style={{
-                                fontSize: "0.76rem",
-                                fontWeight: 700,
-                                color: "var(--gold-champagne)",
-                              }}
-                            >
-                              {item.totalScore} pts
-                            </span>
+                            {revealed ? (
+                              <span
+                                className="tabular-nums"
+                                style={{
+                                  fontSize: "0.76rem",
+                                  fontWeight: 700,
+                                  color: "var(--gold-champagne)",
+                                }}
+                              >
+                                {revealed.totalScore} pts
+                              </span>
+                            ) : (
+                              <span className="badge-sealed-tally">🔒 Sealed</span>
+                            )}
                           </div>
 
                           <div
@@ -862,13 +1030,18 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                             <button
                               type="button"
                               className="heart-btn tabular-nums"
-                              data-active={item.viewerUpvoted ? "true" : "false"}
-                              data-pop={poppingHeartId === item.entry.id ? "true" : "false"}
-                              disabled={Boolean(upvotingIds[item.entry.id])}
-                              onClick={() => void handleToggleUpvote(item)}
+                              data-active={viewerUpvoted ? "true" : "false"}
+                              data-pop={poppingHeartId === entry.id ? "true" : "false"}
+                              aria-pressed={viewerUpvoted}
+                              disabled={Boolean(upvotingIds[entry.id])}
+                              onClick={() => void handleToggleUpvote(entry)}
                             >
                               <span>♥</span>
-                              <span>{item.upvoteCount}</span>
+                              {revealed ? (
+                                <span>{revealed.upvoteCount}</span>
+                              ) : viewerUpvoted ? (
+                                <span>✓</span>
+                              ) : null}
                             </button>
 
                             {([1, 2, 3] as const).map((rank) => (
@@ -878,7 +1051,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                                 className="rank-pill"
                                 data-active={draftRank === rank ? "true" : "false"}
                                 aria-pressed={draftRank === rank}
-                                onClick={() => assignRank(item.entry.id, rank)}
+                                onClick={() => assignRank(entry.id, rank)}
                               >
                                 {rank === 1 ? "1ST" : rank === 2 ? "2ND" : "3RD"}
                               </button>
@@ -894,135 +1067,148 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
               {/* LIVE STANDINGS LEDGER */}
               <div style={{ marginTop: 34 }}>
                 <DecoDivider label="LIVE CATEGORY STANDINGS" />
-                <div className="jankies-plaque" style={{ padding: "18px 18px 10px" }}>
-                  <div className="standings-table-wrap">
-                    <table className="standings-table">
-                      <thead>
-                        <tr>
-                          <th>Rank</th>
-                          <th>Nominated Deck &amp; Pilot</th>
-                          <th>Podium (1/2/3)</th>
-                          <th>Table Salt ♥</th>
-                          <th>Total Pts</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {standings.map((s, idx) => {
-                          const pct = Math.round((s.totalScore / maxScore) * 100);
-                          return (
-                            <tr key={s.entry.id}>
-                              <td
-                                className="font-display tabular-nums"
-                                style={{
-                                  fontWeight: 800,
-                                  color:
-                                    idx === 0
-                                      ? "var(--gold-champagne)"
-                                      : idx === 1
-                                        ? "var(--accent-silver)"
-                                        : idx === 2
-                                          ? "var(--accent-bronze)"
-                                          : "var(--ink-linen)",
-                                }}
-                              >
-                                #{idx + 1}
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  onClick={() => inspectEntry(s.entry)}
+                {standings.length === 0 ? (
+                  <SealedEnvelopeState
+                    sealedCount={sealedCount}
+                    revealThreshold={revealThreshold}
+                  />
+                ) : (
+                  <div className="jankies-plaque" style={{ padding: "18px 18px 14px" }}>
+                    <div className="standings-table-wrap">
+                      <table className="standings-table">
+                        <thead>
+                          <tr>
+                            <th>Rank</th>
+                            <th>Nominated Deck &amp; Pilot</th>
+                            <th>Podium (1/2/3)</th>
+                            <th>Table Salt ♥</th>
+                            <th>Total Pts</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {standings.map((s, idx) => {
+                            const pct = Math.round((s.totalScore / maxScore) * 100);
+                            return (
+                              <tr key={s.entry.id}>
+                                <td
+                                  className="font-display tabular-nums"
                                   style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 10,
-                                    background: "transparent",
-                                    border: "none",
-                                    padding: 0,
-                                    textAlign: "left",
+                                    fontWeight: 800,
+                                    color:
+                                      idx === 0
+                                        ? "var(--gold-champagne)"
+                                        : idx === 1
+                                          ? "var(--accent-silver)"
+                                          : idx === 2
+                                            ? "var(--accent-bronze)"
+                                            : "var(--ink-linen)",
                                   }}
                                 >
-                                  <img
-                                    src={s.entry.artCropUrl}
-                                    alt=""
+                                  #{idx + 1}
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={() => inspectEntry(s.entry)}
                                     style={{
-                                      width: 34,
-                                      height: 34,
-                                      borderRadius: 4,
-                                      objectFit: "cover",
-                                      border: "1px solid var(--gold-border-subtle)",
-                                      flexShrink: 0,
-                                    }}
-                                  />
-                                  <div>
-                                    <div
-                                      style={{
-                                        fontWeight: 700,
-                                        color: "var(--ink-ivory)",
-                                        fontSize: "0.9rem",
-                                      }}
-                                    >
-                                      {s.entry.deckName || s.entry.commanderName}
-                                    </div>
-                                    <div
-                                      style={{
-                                        fontSize: "0.75rem",
-                                        color: "var(--ink-muted)",
-                                      }}
-                                    >
-                                      Pilot: {s.owner.name}
-                                    </div>
-                                  </div>
-                                </button>
-                              </td>
-                              <td
-                                className="tabular-nums"
-                                style={{ fontSize: "0.84rem", color: "var(--ink-linen)" }}
-                              >
-                                {s.podiumPoints} pts{" "}
-                                <span style={{ color: "var(--ink-muted)", fontSize: "0.75rem" }}>
-                                  ({s.rank1Count}/{s.rank2Count}/{s.rank3Count})
-                                </span>
-                              </td>
-                              <td
-                                className="tabular-nums"
-                                style={{ color: "#fda4af", fontWeight: 700 }}
-                              >
-                                ♥ {s.upvoteCount}
-                              </td>
-                              <td>
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 10,
-                                  }}
-                                >
-                                  <div className="gold-progress-track">
-                                    <div
-                                      className="gold-progress-fill"
-                                      style={{ width: `${s.totalScore > 0 ? Math.max(8, pct) : 0}%` }}
-                                    />
-                                  </div>
-                                  <span
-                                    className="font-display tabular-nums"
-                                    style={{
-                                      color: "var(--gold-champagne)",
-                                      fontWeight: 800,
-                                      minWidth: 54,
-                                      textAlign: "right",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 10,
+                                      background: "transparent",
+                                      border: "none",
+                                      padding: 0,
+                                      textAlign: "left",
                                     }}
                                   >
-                                    {s.totalScore} PTS
+                                    <img
+                                      src={s.entry.artCropUrl}
+                                      alt=""
+                                      style={{
+                                        width: 34,
+                                        height: 34,
+                                        borderRadius: 4,
+                                        objectFit: "cover",
+                                        border: "1px solid var(--gold-border-subtle)",
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <div>
+                                      <div
+                                        style={{
+                                          fontWeight: 700,
+                                          color: "var(--ink-ivory)",
+                                          fontSize: "0.9rem",
+                                        }}
+                                      >
+                                        {s.entry.deckName || s.entry.commanderName}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: "0.75rem",
+                                          color: "var(--ink-muted)",
+                                        }}
+                                      >
+                                        Pilot: {s.owner.name}
+                                      </div>
+                                    </div>
+                                  </button>
+                                </td>
+                                <td
+                                  className="tabular-nums"
+                                  style={{ fontSize: "0.84rem", color: "var(--ink-linen)" }}
+                                >
+                                  {s.podiumPoints} pts{" "}
+                                  <span style={{ color: "var(--ink-muted)", fontSize: "0.75rem" }}>
+                                    ({s.rank1Count}/{s.rank2Count}/{s.rank3Count})
                                   </span>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                </td>
+                                <td
+                                  className="tabular-nums"
+                                  style={{ color: "#fda4af", fontWeight: 700 }}
+                                >
+                                  ♥ {s.upvoteCount}
+                                </td>
+                                <td>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 10,
+                                    }}
+                                  >
+                                    <div className="gold-progress-track">
+                                      <div
+                                        className="gold-progress-fill"
+                                        style={{
+                                          width: `${s.totalScore > 0 ? Math.max(8, pct) : 0}%`,
+                                        }}
+                                      />
+                                    </div>
+                                    <span
+                                      className="font-display tabular-nums"
+                                      style={{
+                                        color: "var(--gold-champagne)",
+                                        fontWeight: 800,
+                                        minWidth: 54,
+                                        textAlign: "right",
+                                      }}
+                                    >
+                                      {s.totalScore} PTS
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <SealedMoreNote
+                      sealedCount={sealedCount}
+                      revealThreshold={revealThreshold}
+                    />
                   </div>
-                </div>
+                )}
               </div>
             </div>
 
@@ -1126,7 +1312,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                                     : "var(--accent-bronze)",
                             }}
                           >
-                            {label} ({pts})
+                            {rankMedal(rankNum)} {label} ({pts})
                           </span>
                           {item && (
                             <div style={{ display: "flex", gap: 4 }}>
@@ -1188,7 +1374,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                         {item ? (
                           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                             <img
-                              src={item.entry.artCropUrl}
+                              src={item.artCropUrl}
                               alt=""
                               style={{
                                 width: 36,
@@ -1210,7 +1396,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                                   textOverflow: "ellipsis",
                                 }}
                               >
-                                {item.entry.deckName || item.entry.commanderName}
+                                {item.deckName || item.commanderName}
                               </div>
                               <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
                                 Pilot: {item.owner.name}
@@ -1295,7 +1481,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       </div>
 
       {/* MOBILE STICKY BOTTOM BALLOT DOCK (390px) */}
-      {standings.length > 0 && (
+      {allEntries.length > 0 && (
         <div className="mobile-ballot-dock" aria-label="Sticky Ballot Dock">
           {/* Center diamond ornament along top rail */}
           <div
@@ -1319,13 +1505,20 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-              gap: 8,
+              gap: 6,
               marginBottom: 10,
             }}
           >
             {(["1", "2", "3"] as const).map((slotKey) => {
+              const rankNum = Number(slotKey) as 1 | 2 | 3;
               const rankLabel = slotKey === "1" ? "1ST" : slotKey === "2" ? "2ND" : "3RD";
               const item = draft[slotKey] ? entryById.get(draft[slotKey]!) : null;
+              const rankColor =
+                slotKey === "1"
+                  ? "var(--gold-champagne)"
+                  : slotKey === "2"
+                    ? "var(--accent-silver)"
+                    : "var(--accent-bronze)";
               return (
                 <button
                   key={slotKey}
@@ -1333,14 +1526,26 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                   onClick={() => {
                     if (item) removeSlot(slotKey);
                   }}
+                  aria-label={
+                    item
+                      ? `Remove ${item.commanderName} from ${rankLabel} place`
+                      : `${rankLabel} place slot — empty`
+                  }
+                  title={item ? `Tap to remove ${item.commanderName}` : undefined}
+                  className="mobile-dock-slot"
+                  data-filled={item ? "true" : "false"}
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    justifyContent: "space-between",
+                    justifyContent: item ? "flex-start" : "space-between",
                     gap: 6,
-                    padding: "6px 8px",
-                    minHeight: 46,
+                    width: "100%",
+                    minWidth: 0,
+                    padding: item ? "5px 6px" : "6px 8px",
+                    minHeight: 50,
                     borderRadius: 5,
+                    overflow: "hidden",
+                    textAlign: "left",
                     background: item
                       ? "rgba(56, 10, 19, 0.92)"
                       : "rgba(20, 9, 11, 0.72)",
@@ -1349,37 +1554,87 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                       : "1px dashed rgba(201,162,39,0.45)",
                   }}
                 >
-                  <span
-                    className="font-display"
-                    style={{
-                      fontSize: "0.72rem",
-                      fontWeight: 800,
-                      color:
-                        slotKey === "1"
-                          ? "var(--gold-champagne)"
-                          : slotKey === "2"
-                            ? "var(--accent-silver)"
-                            : "var(--accent-bronze)",
-                    }}
-                  >
-                    {rankLabel}
-                  </span>
                   {item ? (
-                    <img
-                      src={item.entry.artCropUrl}
-                      alt={item.entry.commanderName}
-                      style={{
-                        width: 30,
-                        height: 36,
-                        borderRadius: 4,
-                        objectFit: "cover",
-                        border: "1px solid var(--gold-primary)",
-                      }}
-                    />
+                    <>
+                      <img
+                        src={item.artCropUrl}
+                        alt={item.commanderName}
+                        style={{
+                          width: 28,
+                          height: 36,
+                          borderRadius: 4,
+                          objectFit: "cover",
+                          border: "1px solid var(--gold-primary)",
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "center",
+                          gap: 2,
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 4,
+                            minWidth: 0,
+                          }}
+                        >
+                          <span
+                            className="font-display"
+                            style={{
+                              fontSize: "0.62rem",
+                              fontWeight: 800,
+                              lineHeight: 1.1,
+                              letterSpacing: "0.06em",
+                              whiteSpace: "nowrap",
+                              color: rankColor,
+                            }}
+                          >
+                            {rankMedal(rankNum)} {rankLabel}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="mobile-dock-remove"
+                          >
+                            ×
+                          </span>
+                        </div>
+                        <span className="mobile-dock-commander">
+                          {item.commanderName}
+                        </span>
+                      </div>
+                    </>
                   ) : (
-                    <span style={{ fontSize: "0.66rem", color: "var(--ink-muted)" }}>
-                      + ADD
-                    </span>
+                    <>
+                      <span
+                        className="font-display"
+                        style={{
+                          fontSize: "0.7rem",
+                          fontWeight: 800,
+                          whiteSpace: "nowrap",
+                          color: rankColor,
+                        }}
+                      >
+                        {rankMedal(rankNum)} {rankLabel}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "0.64rem",
+                          color: "var(--ink-muted)",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        + ADD
+                      </span>
+                    </>
                   )}
                 </button>
               );
@@ -1463,9 +1718,11 @@ function PodiumColumn({
             justifyContent: "center",
             color: "var(--ink-muted)",
             fontSize: "0.75rem",
+            textAlign: "center",
+            padding: 8,
           }}
         >
-          Open Slot
+          Sealed Slot
         </div>
       )}
 

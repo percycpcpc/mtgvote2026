@@ -49,7 +49,8 @@ export function serializeVoteEvent(ev: VoteEvent): VoteEventDTO {
     memberName: ev.memberName,
     memberColor: ev.memberColor,
     awardTitle: ev.awardTitle,
-    commanderName: ev.commanderName,
+    // Redacted in public API responses so unrevealed deck choices never leak before 3 votes
+    commanderName: "",
     action: ev.action,
     createdAt: ev.createdAt.toISOString(),
   };

@@ -306,7 +306,7 @@ export function CardInspectModal({
                       textAlign: "center",
                     }}
                   >
-                    No ballots cast for this menace yet. Be the first to seal its fate.
+                    🔒 Public tallies for this deck remain sealed in the vault until it reaches 3 votes in a category.
                   </p>
                 )}
               </div>

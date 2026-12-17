@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { AwardDTO, EntryDTO, MemberDTO } from "@/lib/types";
 import { useGala } from "./GalaContext";
+import { AwardHeroBanner } from "./AwardHeroBanner";
 import { DecoDivider, LaurelCrest } from "./Ornaments";
 
 interface RosterRow {
@@ -11,6 +12,22 @@ interface RosterRow {
   upvoteCount: number;
   ownedCount: number;
   submittedCount: number;
+}
+
+interface AwardOversightRow {
+  awardId: string;
+  distinctVoters: number;
+  ballotRows: number;
+  upvoteCount: number;
+  revealedCount: number;
+  sealedCount: number;
+  rawLeader: {
+    name: string;
+    ownerName: string;
+    totalScore: number;
+    voteCount: number;
+    isRevealed: boolean;
+  } | null;
 }
 
 export function AdminVaultClient() {
@@ -27,6 +44,9 @@ export function AdminVaultClient() {
   const [savingAwards, setSavingAwards] = useState(false);
 
   const [roster, setRoster] = useState<RosterRow[]>([]);
+  const [awardOversight, setAwardOversight] = useState<
+    Record<string, AwardOversightRow>
+  >({});
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [entryOwnerId, setEntryOwnerId] = useState("");
   const [entryDeckName, setEntryDeckName] = useState("");
@@ -56,8 +76,16 @@ export function AdminVaultClient() {
   const loadRoster = useCallback(async () => {
     const res = await fetch("/api/admin/roster", { cache: "no-store" });
     if (!res.ok) return;
-    const json = (await res.json()) as { roster?: RosterRow[] };
+    const json = (await res.json()) as {
+      roster?: RosterRow[];
+      awardOversight?: AwardOversightRow[];
+    };
     setRoster(json.roster ?? []);
+    const map: Record<string, AwardOversightRow> = {};
+    for (const row of json.awardOversight ?? []) {
+      map[row.awardId] = row;
+    }
+    setAwardOversight(map);
   }, []);
 
   useEffect(() => {
@@ -438,76 +466,149 @@ export function AdminVaultClient() {
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {editableAwards.map((award, idx) => (
-                  <div
-                    key={award.id}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "auto 1fr 1.4fr",
-                      gap: 10,
-                      alignItems: "center",
-                      padding: 12,
-                      borderRadius: 5,
-                      background: "rgba(20, 9, 11, 0.65)",
-                      border: "1px solid var(--gold-border-subtle)",
-                    }}
-                  >
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveAward(idx, -1)}
-                        className="btn-velvet-ghost"
-                        style={{ padding: "3px 8px", fontSize: "0.7rem" }}
-                        aria-label={`Move category ${idx + 1} up`}
+                {editableAwards.map((award, idx) => {
+                  const oversight = awardOversight[award.id];
+                  return (
+                    <div
+                      key={award.id}
+                      style={{
+                        borderRadius: 5,
+                        background: "rgba(20, 9, 11, 0.65)",
+                        border: "1px solid var(--gold-border-subtle)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        className="admin-award-row"
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          borderRadius: 0,
+                        }}
                       >
-                        ↑
-                      </button>
-                      <span
-                        className="font-display tabular-nums"
-                        style={{ fontSize: "0.78rem", color: "var(--gold-champagne)" }}
-                      >
-                        #{idx + 1}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={idx === editableAwards.length - 1}
-                        onClick={() => moveAward(idx, 1)}
-                        className="btn-velvet-ghost"
-                        style={{ padding: "3px 8px", fontSize: "0.7rem" }}
-                        aria-label={`Move category ${idx + 1} down`}
-                      >
-                        ↓
-                      </button>
-                    </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                            alignItems: "center",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveAward(idx, -1)}
+                            className="btn-velvet-ghost"
+                            style={{ padding: "3px 8px", fontSize: "0.7rem" }}
+                            aria-label={`Move category ${idx + 1} up`}
+                          >
+                            ↑
+                          </button>
+                          <span
+                            className="font-display tabular-nums"
+                            style={{ fontSize: "0.78rem", color: "var(--gold-champagne)" }}
+                          >
+                            #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={idx === editableAwards.length - 1}
+                            onClick={() => moveAward(idx, 1)}
+                            className="btn-velvet-ghost"
+                            style={{ padding: "3px 8px", fontSize: "0.7rem" }}
+                            aria-label={`Move category ${idx + 1} down`}
+                          >
+                            ↓
+                          </button>
+                        </div>
 
-                    <div>
-                      <label className="gala-label" style={{ fontSize: "0.66rem" }}>
-                        Award Title
-                      </label>
-                      <input
-                        type="text"
-                        value={award.title}
-                        onChange={(e) => updateAwardField(award.id, "title", e.target.value)}
-                        className="gala-input"
-                        style={{ padding: "8px 10px", fontSize: "0.88rem" }}
-                      />
-                    </div>
+                        <AwardHeroBanner
+                          sortOrder={award.sortOrder}
+                          title={award.title}
+                          variant="compact"
+                        />
 
-                    <div>
-                      <label className="gala-label" style={{ fontSize: "0.66rem" }}>
-                        One-Line Citation
-                      </label>
-                      <input
-                        type="text"
-                        value={award.citation}
-                        onChange={(e) => updateAwardField(award.id, "citation", e.target.value)}
-                        className="gala-input"
-                        style={{ padding: "8px 10px", fontSize: "0.88rem" }}
-                      />
+                        <div className="admin-award-fields">
+                          <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                            Award Title
+                          </label>
+                          <input
+                            type="text"
+                            value={award.title}
+                            onChange={(e) =>
+                              updateAwardField(award.id, "title", e.target.value)
+                            }
+                            className="gala-input"
+                            style={{ padding: "8px 10px", fontSize: "0.88rem" }}
+                          />
+                        </div>
+
+                        <div className="admin-award-fields">
+                          <label className="gala-label" style={{ fontSize: "0.66rem" }}>
+                            One-Line Citation
+                          </label>
+                          <input
+                            type="text"
+                            value={award.citation}
+                            onChange={(e) =>
+                              updateAwardField(award.id, "citation", e.target.value)
+                            }
+                            className="gala-input"
+                            style={{ padding: "8px 10px", fontSize: "0.88rem" }}
+                          />
+                        </div>
+                      </div>
+
+                      {oversight && (
+                        <div
+                          className="tabular-nums"
+                          style={{
+                            padding: "7px 12px",
+                            borderTop: "1px solid rgba(201, 162, 39, 0.16)",
+                            background: "rgba(12, 4, 6, 0.45)",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "4px 14px",
+                            fontSize: "0.74rem",
+                            color: "var(--ink-muted)",
+                          }}
+                        >
+                          <span>
+                            Raw Vault Oversight:{" "}
+                            <strong style={{ color: "var(--gold-champagne)" }}>
+                              {oversight.distinctVoters}
+                            </strong>{" "}
+                            voters •{" "}
+                            <strong style={{ color: "var(--accent-holly-light)" }}>
+                              {oversight.revealedCount} revealed
+                            </strong>{" "}
+                            /{" "}
+                            <strong style={{ color: "var(--ink-linen)" }}>
+                              {oversight.sealedCount} sealed
+                            </strong>{" "}
+                            • ♥ {oversight.upvoteCount}
+                          </span>
+                          {oversight.rawLeader ? (
+                            <span style={{ color: "var(--ink-linen)" }}>
+                              Raw top:{" "}
+                              <strong style={{ color: "var(--ink-ivory)" }}>
+                                {oversight.rawLeader.name}
+                              </strong>{" "}
+                              ({oversight.rawLeader.totalScore} pts,{" "}
+                              {oversight.rawLeader.voteCount}{" "}
+                              {oversight.rawLeader.voteCount === 1 ? "vote" : "votes"}
+                              {oversight.rawLeader.isRevealed ? " — public" : " — sealed"})
+                            </span>
+                          ) : (
+                            <span>No votes recorded yet</span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 

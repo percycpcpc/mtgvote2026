@@ -2,7 +2,7 @@
 
 ## 1. Owner's Locked Decisions (the law)
 - **Concept:** "The 2026 Jankies" — a fancy, funny, ironic/hilarious MTG end-of-year awards website for an internal friend group. Overproduced Oscars gala meets kitchen-table Magic, with kitschy Christmas energy. NOT an app-like SaaS dashboard.
-- **Art direction:** Cursed Awards Gala — deep velvet crimson, tarnished metallic gold, ivory parchment, art-deco arches, stage spotlights, falling snow, gold tinsel, 3D-tilting commander cards on golden pedestals. All visuals procedural (CSS/SVG/Canvas), 60fps on mobile + desktop, respects `prefers-reduced-motion`.
+- **Art direction:** Cursed Awards Gala — deep velvet crimson, tarnished metallic gold, ivory parchment, art-deco arches, stage spotlights, falling snow, gold tinsel, 3D-tilting commander cards on golden pedestals, and 10 pre-generated 16:9 key-art hero banners (`public/awards/*.webp` with `.png` fallback via `lib/award-art.ts` + `AwardHeroBanner.tsx`, falling back gracefully to `LaurelCrest` + `AwardCategoryIcon` for custom awards with `sortOrder > 10`). Visual effects remain 60fps on mobile + desktop and respect `prefers-reduced-motion`.
 - **Identity (no auth):** Exactly like `trademtg` — no Google login, no passwords for voters. On first visit: "Who are you, honored guest?" — pick an existing Member chip or create a new profile (name only, auto-assigned color from a 10-color palette). Remembered in `localStorage` (`actor` = member.id) and switchable via a header selector.
 - **Entries:** Each entry = **Commander + Owner** (+ optional deck nickname + optional roast tagline). NO full decklists. Anyone can add entries. Commander lookup uses Scryfall autocomplete + exact card fetch (server-side proxy with cache + descriptive User-Agent). Assigning an entry to another member as owner is allowed (e.g. adding a friend's deck), submitter is recorded.
 - **Awards:** 10 seeded awards (from the owner's 30 nominees; editable via Admin PIN). Each award has a prestigious/ironic title + a one-line citation.
@@ -12,8 +12,10 @@
   - An entry's **Award Score** = podium points + upvotes. Highest score wins the award (tie-break: more podium points, then more upvotes, then earlier entry creation).
   - Raw **upvote count** is also displayed separately as a "Salt / Hype" metric.
   - Ranking an already-upvoted entry automatically removes the upvote (podium replaces hype). Upvoting an entry currently in your Top 3 returns 409.
+  - **Anti-Early-Domination (3-Vote Unseal Rule):** To prevent early bandwagoning, an entry's public score, medal breakdown, and standing in an award remain sealed until **at least 3 distinct voters** (`AWARD_REVEAL_THRESHOLD = 3`, computed as `rank1Count + rank2Count + rank3Count + upvoteCount`) support it in that award. Enforcement is strictly server-side (`lib/scoring.ts` + `lib/queries.ts`): unrevealed entries are excluded from public `standings`, `totalsByAward[id].leader`, `overallStandings`, and `overallLeader` (overall standings only accumulate points, upvotes, and `leadingAwardsCount` from awards where that entry reached 3+ votes). Public `recentEvents` redacts deck names and uses neutral action copy (e.g. "sealed a ballot", "amended a Top 3"). Viewers still see and freely edit their own 🥇🥈🥉 rank badges and upvote state on any entry; Admin Vault (`/admin`) retains raw oversight counts.
+  - **Random Nominee Order:** Nominee grids on `/awards/[id]` and `/hall` are shuffled deterministically per viewer via `seededShuffle` (`lib/shuffle.ts`: FNV-1a + `mulberry32` + Fisher–Yates) using `${awardId}:${viewerId ?? "guest"}` (or `hall:${viewerId ?? "guest"}` on unfiltered Hall of Jank) so decks are not grouped by owner and 6s live polling never reshuffles cards. Revealed standings/podiums remain strictly ranked by score.
   - Self-voting allowed. Ballots editable anytime. **No deadline.**
-- **Live results:** Public live tally (poll every ~6s while tab visible) + a live "Red Carpet" activity feed of recent votes so players see standings shift and change their minds.
+- **Live results:** Public live tally (poll every ~6s while tab visible) showing revealed entries (3+ votes) and a Sealed Envelope state when no deck has reached 3 votes yet, plus a neutral "Whispers on the Red Carpet" activity feed.
 - **Admin:** Secret admin PIN (`ADMIN_PIN` env var) unlocks Stage Manager: edit award titles/citations/order, edit/delete entries, view recent activity. No destructive reset button without inline double-confirm.
 
 ## 2. Tech Stack (pinned — proven on Railway)
@@ -42,7 +44,7 @@
 - `PATCH /api/entries/:id` `{ actorId, ownerId?, deckName?, tagline? }` / `DELETE /api/entries/:id` `{ actorId, adminToken? }` (submitter or admin can delete; cascade removes ballots/upvotes).
 - `PUT /api/awards/:awardId/ballot` `{ actorId, ranks: { "1": entryId|null, "2": entryId|null, "3": entryId|null } }` → transactional replace of voter's Top 3 for that award; removes any conflicting upvotes in same transaction; logs `VoteEvent`s.
 - `POST /api/awards/:awardId/upvote` `{ actorId, entryId }` / `DELETE /api/awards/:awardId/upvote` `{ actorId, entryId }` → toggles upvote; 409 if entry is in actor's Top 3 for that award.
-- `GET /api/awards/:awardId/results` → `{ award, standings: [{ entry, owner, rank1Count, rank2Count, rank3Count, podiumPoints, upvoteCount, totalScore, viewerRank, viewerUpvoted }], recentEvents }`.
+- `GET /api/awards/:awardId/results` → `{ award, awardIndex, totalAwards, prevAwardId, nextAwardId, entries, standings (revealed only: voteCount >= 3), sealedCount, revealThreshold, recentEvents (neutral/redacted), viewerBallot, viewerUpvotedEntryIds }`.
 - `GET /api/events?limit=20` → live activity feed.
 - `POST /api/admin/login` `{ pin }` → sets httpOnly `jankies_admin` cookie if pin matches `ADMIN_PIN`; `POST /api/admin/logout` clears it.
 - `PUT /api/admin/awards` `{ awards: [{ id, title, citation, sortOrder }] }` (admin-only); `PATCH /api/admin/entries/:id` (admin-only).
@@ -80,6 +82,6 @@
 
 ## 7. Verification Gates (must pass before handoff)
 1. `npx tsc --noEmit` — zero errors.
-2. `npx vitest run` — unit tests covering scoring math (3/2/1 + upvotes), rank replacement, upvote→rank migration, 409 upvote-on-ranked guard, tie-breaking.
+2. `npx vitest run` — unit tests covering scoring math (3/2/1 + upvotes), 3-vote reveal threshold & overall filtering, seeded shuffle determinism/non-mutation, rank replacement, upvote→rank migration, 409 upvote-on-ranked guard, tie-breaking.
 3. `npm run build` — clean Next.js standalone production build.
 4. Local smoke with SQLite? No — use a local Postgres via Docker if available, or verify API + UI against a temporary Railway ephemeral environment. Builder must verify `next build` + headless screenshots of all routes using mock/fixture data if local Postgres isn't available, and report exact commands + screenshot paths.

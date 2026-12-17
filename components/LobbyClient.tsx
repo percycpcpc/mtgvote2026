@@ -5,11 +5,12 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { useGala } from "./GalaContext";
 import { CommanderCard3D } from "./CommanderCard3D";
+import { AwardHeroBanner } from "./AwardHeroBanner";
 import {
-  AwardCategoryIcon,
   DecoDivider,
   JankyChaliceTrophy,
   LaurelCrest,
+  SealedEnvelopeState,
 } from "./Ornaments";
 import type { VoteEventDTO } from "@/lib/types";
 
@@ -26,20 +27,39 @@ function formatRelativeTime(iso: string): string {
 function describeEvent(ev: VoteEventDTO): string {
   switch (ev.action) {
     case "rank_1":
-      return `placed ${ev.commanderName} at #1 (+3 pts)`;
+      return "sealed a ballot";
     case "rank_2":
-      return `placed ${ev.commanderName} at #2 (+2 pts)`;
     case "rank_3":
-      return `placed ${ev.commanderName} at #3 (+1 pt)`;
     case "unrank":
-      return `pulled ${ev.commanderName} off their podium`;
+      return "amended a Top 3";
     case "upvote":
-      return `gave Table Salt ♥ to ${ev.commanderName}`;
+      return "dropped Table Salt ♥ into the vault";
     case "remove_upvote":
-      return `retracted their ♥ for ${ev.commanderName}`;
+      return "retracted a ♥ vote";
     default:
-      return `updated their ballot for ${ev.commanderName}`;
+      return "updated their ballot";
   }
+}
+
+function dedupeDispatchEvents(events: VoteEventDTO[]): VoteEventDTO[] {
+  const seen = new Set<string>();
+  const out: VoteEventDTO[] = [];
+  for (const ev of events) {
+    const isBallotAction =
+      ev.action === "rank_1" ||
+      ev.action === "rank_2" ||
+      ev.action === "rank_3" ||
+      ev.action === "unrank";
+    const bucket = Math.floor(Date.parse(ev.createdAt) / 5000);
+    const key = isBallotAction
+      ? `ballot::${ev.memberName}::${ev.awardTitle}::${bucket}`
+      : `${ev.action}::${ev.memberName}::${ev.awardTitle}::${ev.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ev);
+    if (out.length >= 12) break;
+  }
+  return out;
 }
 
 export function LobbyClient() {
@@ -55,8 +75,10 @@ export function LobbyClient() {
   const awards = bootstrap?.awards ?? [];
   const entries = bootstrap?.entries ?? [];
   const totalsByAward = bootstrap?.totalsByAward ?? {};
-  const recentEvents = bootstrap?.recentEvents ?? [];
+  const recentEvents = dedupeDispatchEvents(bootstrap?.recentEvents ?? []);
   const overallLeader = bootstrap?.overallLeader ?? null;
+  const overallSealedCount = bootstrap?.overallSealedCount ?? 0;
+  const revealThreshold = bootstrap?.revealThreshold ?? 3;
   const votedIds = new Set(bootstrap?.viewerVotedAwardIds ?? []);
 
   const nextUnvotedAward =
@@ -366,6 +388,39 @@ export function LobbyClient() {
                 </div>
               </div>
             </div>
+          ) : entries.length > 0 ? (
+            <SealedEnvelopeState
+              heading="DECK OF THE YEAR ENVELOPE SEALED"
+              sealedCount={overallSealedCount}
+              revealThreshold={revealThreshold}
+              action={
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    justifyContent: "center",
+                    gap: 10,
+                  }}
+                >
+                  {nextUnvotedAward && (
+                    <Link
+                      href={`/awards/${nextUnvotedAward.id}`}
+                      className="btn-gold-foil"
+                      style={{ padding: "10px 18px" }}
+                    >
+                      CAST YOUR BALLOTS
+                    </Link>
+                  )}
+                  <Link
+                    href="/ceremony"
+                    className="btn-velvet-ghost"
+                    style={{ padding: "10px 16px" }}
+                  >
+                    LIVE CEREMONY STANDINGS
+                  </Link>
+                </div>
+              }
+            />
           ) : (
             <div
               className="jankies-plaque"
@@ -468,150 +523,178 @@ export function LobbyClient() {
                   >
                     <Link
                       href={`/awards/${award.id}`}
-                      className="jankies-plaque jankies-plaque-interactive"
+                      className="jankies-plaque jankies-plaque-interactive jankies-plaque--with-banner"
                       style={{
                         display: "flex",
                         flexDirection: "column",
                         justifyContent: "space-between",
-                        minHeight: 248,
-                        padding: "20px 20px 18px",
                         height: "100%",
                       }}
                     >
-                      {/* Top bar: Category index + Sealed/Vote badge */}
+                      {/* 16:9 Cinematic Award Hero Banner flush with top border */}
+                      <AwardHeroBanner
+                        sortOrder={award.sortOrder}
+                        title={award.title}
+                        priority
+                        variant="plaque"
+                      />
+
                       <div
                         style={{
                           display: "flex",
-                          alignItems: "center",
+                          flexDirection: "column",
                           justifyContent: "space-between",
-                          gap: 8,
-                          marginBottom: 6,
+                          flex: 1,
+                          padding: "14px 18px 16px",
                         }}
                       >
-                        <span
-                          className="font-display tabular-nums"
-                          style={{
-                            fontSize: "0.66rem",
-                            color: "var(--ink-muted)",
-                            letterSpacing: "0.12em",
-                          }}
-                        >
-                          CATEGORY {idx + 1} OF {awards.length}
-                        </span>
-                        {isSealed ? (
-                          <span className="badge-sealed">✓ BALLOT SEALED</span>
-                        ) : (
-                          <span className="badge-vote-now">VOTE NOW</span>
-                        )}
-                      </div>
-
-                      {/* Center: Laurel icon + Title + Citation */}
-                      <div style={{ textAlign: "center", margin: "4px 0 14px" }}>
-                        <LaurelCrest size={48}>
-                          <AwardCategoryIcon sortOrder={award.sortOrder} size={22} />
-                        </LaurelCrest>
-                        <h2
-                          className="font-display text-gold-foil"
-                          style={{
-                            margin: "6px 0 6px",
-                            fontSize: "var(--text-plaque-h2)",
-                            fontWeight: 700,
-                            lineHeight: 1.24,
-                          }}
-                        >
-                          {award.title}
-                        </h2>
-                        <p
-                          className="font-editorial"
-                          style={{
-                            margin: 0,
-                            fontSize: "0.9rem",
-                            fontStyle: "italic",
-                            color: "var(--ink-linen)",
-                            lineHeight: 1.4,
-                          }}
-                        >
-                          {award.citation}
-                        </p>
-                      </div>
-
-                      {/* Footer: Leader mini-card & Enter Stage chevron */}
-                      <div
-                        style={{
-                          paddingTop: 12,
-                          borderTop: "1px solid var(--gold-border-subtle)",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 10,
-                        }}
-                      >
-                        {leader ? (
+                        <div>
+                          {/* Top bar: Category index + Sealed/Vote badge */}
                           <div
                             style={{
                               display: "flex",
                               alignItems: "center",
+                              justifyContent: "space-between",
                               gap: 8,
-                              minWidth: 0,
+                              marginBottom: 8,
                             }}
                           >
-                            <img
-                              src={leader.artCropUrl}
-                              alt=""
+                            <span
+                              className="font-display tabular-nums"
                               style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: 4,
-                                objectFit: "cover",
-                                border: "1px solid var(--gold-primary)",
-                                flexShrink: 0,
+                                fontSize: "0.66rem",
+                                color: "var(--ink-muted)",
+                                letterSpacing: "0.12em",
                               }}
-                            />
-                            <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontSize: "0.76rem",
-                                  fontWeight: 700,
-                                  color: "var(--ink-ivory)",
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }}
-                              >
-                                1st: {leader.deckName || leader.commanderName}
-                              </div>
-                              <div
-                                className="tabular-nums"
-                                style={{
-                                  fontSize: "0.7rem",
-                                  color: "var(--gold-champagne)",
-                                }}
-                              >
-                                {leader.totalScore} pts • {stats?.voterCount ?? 0} ballots
-                              </div>
-                            </div>
+                            >
+                              CATEGORY {String(idx + 1).padStart(2, "0")} OF {awards.length}
+                            </span>
+                            {isSealed ? (
+                              <span className="badge-sealed">✓ BALLOT SEALED</span>
+                            ) : (
+                              <span className="badge-vote-now">VOTE NOW</span>
+                            )}
                           </div>
-                        ) : (
-                          <span
-                            className="tabular-nums"
-                            style={{ fontSize: "0.76rem", color: "var(--ink-muted)" }}
-                          >
-                            {entries.length}{" "}
-                            {entries.length === 1 ? "Nominee" : "Nominees"} • Open race
-                          </span>
-                        )}
 
-                        <span
-                          className="font-display"
+                          {/* Title + Citation */}
+                          <div style={{ margin: "2px 0 14px" }}>
+                            <h2
+                              className="font-display text-gold-foil"
+                              style={{
+                                margin: "0 0 5px",
+                                fontSize: "var(--text-plaque-h2)",
+                                fontWeight: 700,
+                                lineHeight: 1.24,
+                              }}
+                            >
+                              {award.title}
+                            </h2>
+                            <p
+                              className="font-editorial"
+                              style={{
+                                margin: 0,
+                                fontSize: "0.88rem",
+                                fontStyle: "italic",
+                                color: "var(--ink-linen)",
+                                lineHeight: 1.4,
+                              }}
+                            >
+                              {award.citation}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Footer: Leader mini-card OR Sealed-envelope status & Enter Stage chevron */}
+                        <div
                           style={{
-                            fontSize: "0.7rem",
-                            color: "var(--gold-champagne)",
-                            whiteSpace: "nowrap",
-                            flexShrink: 0,
+                            paddingTop: 12,
+                            borderTop: "1px solid var(--gold-border-subtle)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
                           }}
                         >
-                          ENTER STAGE →
-                        </span>
+                          {leader ? (
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                                minWidth: 0,
+                              }}
+                            >
+                              <img
+                                src={leader.artCropUrl}
+                                alt=""
+                                style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: 4,
+                                  objectFit: "cover",
+                                  border: "1px solid var(--gold-primary)",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontSize: "0.76rem",
+                                    fontWeight: 700,
+                                    color: "var(--ink-ivory)",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }}
+                                >
+                                  1st: {leader.deckName || leader.commanderName}
+                                </div>
+                                <div
+                                  className="tabular-nums"
+                                  style={{
+                                    fontSize: "0.7rem",
+                                    color: "var(--gold-champagne)",
+                                  }}
+                                >
+                                  {leader.totalScore} pts • {stats?.voterCount ?? 0} ballots
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <span
+                              className="tabular-nums"
+                              style={{
+                                fontSize: "0.74rem",
+                                color: "var(--ink-linen)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                minWidth: 0,
+                              }}
+                            >
+                              <span aria-hidden="true">🔒</span>
+                              <span>
+                                {(stats?.sealedCount ?? 0) > 0
+                                  ? `Sealed • ${stats!.sealedCount} ${
+                                      stats!.sealedCount === 1 ? "deck" : "decks"
+                                    } in vault`
+                                  : `Envelope sealed • Unseals at ${revealThreshold} votes`}
+                              </span>
+                            </span>
+                          )}
+
+                          <span
+                            className="font-display"
+                            style={{
+                              fontSize: "0.7rem",
+                              color: "var(--gold-champagne)",
+                              whiteSpace: "nowrap",
+                              flexShrink: 0,
+                            }}
+                          >
+                            ENTER STAGE →
+                          </span>
+                        </div>
                       </div>
                     </Link>
                   </motion.div>
@@ -651,7 +734,8 @@ export function LobbyClient() {
                   LIVE ACADEMY DISPATCH
                 </h3>
                 <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
-                  Watch friends shift standings in real time — updates automatically every 6 seconds.
+                  Live whispers from the voting booth — standings unseal once a deck hits{" "}
+                  {revealThreshold} votes.
                 </p>
               </div>
               <span

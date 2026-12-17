@@ -1,4 +1,4 @@
-import { MEMBER_PALETTE, RANK_POINTS } from "./constants";
+import { AWARD_REVEAL_THRESHOLD, MEMBER_PALETTE, RANK_POINTS } from "./constants";
 import type {
   AwardDTO,
   AwardStandingDTO,
@@ -261,6 +261,10 @@ export function computeAwardStandings(
 
   const standings: AwardStandingDTO[] = entries.map((entry) => {
     const row = acc.get(entry.id)!;
+    const voteCount =
+      row.rank1Count + row.rank2Count + row.rank3Count + row.upvoteCount;
+    const totalScore = row.podiumPoints + row.upvoteCount;
+    const isRevealed = voteCount >= AWARD_REVEAL_THRESHOLD && totalScore > 0;
     return {
       entry,
       owner: entry.owner,
@@ -269,7 +273,9 @@ export function computeAwardStandings(
       rank3Count: row.rank3Count,
       podiumPoints: row.podiumPoints,
       upvoteCount: row.upvoteCount,
-      totalScore: row.podiumPoints + row.upvoteCount,
+      voteCount,
+      isRevealed,
+      totalScore,
       viewerRank: row.viewerRank,
       viewerUpvoted: row.viewerUpvoted,
     };
@@ -279,21 +285,46 @@ export function computeAwardStandings(
   return standings;
 }
 
+export interface PartitionedAwardStandings {
+  revealed: AwardStandingDTO[];
+  sealedCount: number;
+}
+
+export function partitionAwardStandings(
+  standings: readonly AwardStandingDTO[],
+  threshold: number = AWARD_REVEAL_THRESHOLD
+): PartitionedAwardStandings {
+  const revealed: AwardStandingDTO[] = [];
+  let sealedCount = 0;
+
+  for (const item of standings) {
+    const itemRevealed = item.voteCount >= threshold && item.totalScore > 0;
+    if (itemRevealed) {
+      revealed.push(item.isRevealed ? item : { ...item, isRevealed: true });
+    } else if (item.voteCount > 0 && item.voteCount < threshold) {
+      sealedCount += 1;
+    }
+  }
+
+  return { revealed, sealedCount };
+}
+
 export function computeOverallStandings(
   entries: EntryDTO[],
   awards: AwardDTO[],
   ballots: RawBallotRecord[],
   upvotes: RawUpvoteRecord[]
 ): OverallStandingDTO[] {
-  const perAwardStandings = new Map<string, AwardStandingDTO[]>();
+  const perAwardRevealed = new Map<string, AwardStandingDTO[]>();
   for (const award of awards) {
-    perAwardStandings.set(
-      award.id,
-      computeAwardStandings(entries, ballots, upvotes, award.id)
-    );
+    const rawBoard = computeAwardStandings(entries, ballots, upvotes, award.id);
+    const { revealed } = partitionAwardStandings(rawBoard);
+    perAwardRevealed.set(award.id, revealed);
   }
 
-  const results: OverallStandingDTO[] = entries.map((entry) => {
+  const results: OverallStandingDTO[] = [];
+
+  for (const entry of entries) {
     let rank1Count = 0;
     let rank2Count = 0;
     let rank3Count = 0;
@@ -303,7 +334,7 @@ export function computeOverallStandings(
     const awardBreakdown: EntryAwardScoreDTO[] = [];
 
     for (const award of awards) {
-      const board = perAwardStandings.get(award.id) ?? [];
+      const board = perAwardRevealed.get(award.id) ?? [];
       const idx = board.findIndex((s) => s.entry.id === entry.id);
       if (idx === -1) continue;
       const item = board[idx];
@@ -313,26 +344,31 @@ export function computeOverallStandings(
       podiumPoints += item.podiumPoints;
       upvoteCount += item.upvoteCount;
 
-      if (idx === 0 && item.totalScore > 0) {
+      if (idx === 0) {
         leadingAwardsCount += 1;
       }
 
-      if (item.totalScore > 0) {
-        awardBreakdown.push({
-          awardId: award.id,
-          awardTitle: award.title,
-          sortOrder: award.sortOrder,
-          podiumPoints: item.podiumPoints,
-          upvoteCount: item.upvoteCount,
-          totalScore: item.totalScore,
-          position: idx + 1,
-        });
-      }
+      awardBreakdown.push({
+        awardId: award.id,
+        awardTitle: award.title,
+        sortOrder: award.sortOrder,
+        podiumPoints: item.podiumPoints,
+        upvoteCount: item.upvoteCount,
+        totalScore: item.totalScore,
+        position: idx + 1,
+      });
     }
 
-    awardBreakdown.sort((a, b) => b.totalScore - a.totalScore || a.sortOrder - b.sortOrder);
+    const totalScore = podiumPoints + upvoteCount;
+    if (totalScore <= 0 || awardBreakdown.length === 0) {
+      continue;
+    }
 
-    return {
+    awardBreakdown.sort(
+      (a, b) => b.totalScore - a.totalScore || a.sortOrder - b.sortOrder
+    );
+
+    results.push({
       entry,
       owner: entry.owner,
       rank1Count,
@@ -340,11 +376,11 @@ export function computeOverallStandings(
       rank3Count,
       podiumPoints,
       upvoteCount,
-      totalScore: podiumPoints + upvoteCount,
+      totalScore,
       leadingAwardsCount,
       awardBreakdown,
-    };
-  });
+    });
+  }
 
   results.sort(compareStandings);
   return results;

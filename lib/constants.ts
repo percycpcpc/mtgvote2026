@@ -17,6 +17,8 @@ export const RANK_POINTS: Record<1 | 2 | 3, number> = {
   3: 1,
 };
 
+export const AWARD_REVEAL_THRESHOLD = 3;
+
 export interface SeedAwardDef {
   sortOrder: number;
   title: string;

@@ -369,3 +369,167 @@ export function ManaPipBadges({
     </span>
   );
 }
+
+export function SealedEnvelopeIcon({ size = 56 }: { size?: number }) {
+  const height = Math.round(size * 0.72);
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 88 64"
+      width={size}
+      height={height}
+      style={{ display: "inline-block" }}
+    >
+      {/* Envelope body */}
+      <rect
+        x="4"
+        y="8"
+        width="80"
+        height="50"
+        rx="4"
+        fill="#26090e"
+        stroke="url(#jankies-gold-grad)"
+        strokeWidth="2"
+      />
+      {/* Inner art-deco hairline */}
+      <rect
+        x="8"
+        y="12"
+        width="72"
+        height="42"
+        rx="2"
+        fill="none"
+        stroke="rgba(242,214,117,0.35)"
+        strokeWidth="1"
+      />
+      {/* Bottom envelope folds */}
+      <path
+        d="M6 56 L36 33 M82 56 L52 33"
+        stroke="rgba(201,162,39,0.5)"
+        strokeWidth="1.2"
+      />
+      {/* Top flap */}
+      <path
+        d="M5 10 L44 38 L83 10"
+        fill="#380a13"
+        stroke="url(#jankies-gold-grad)"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      {/* Gold & crimson wax seal */}
+      <circle
+        cx="44"
+        cy="37"
+        r="11.5"
+        fill="#9f1239"
+        stroke="url(#jankies-gold-grad)"
+        strokeWidth="2.2"
+      />
+      <circle
+        cx="44"
+        cy="37"
+        r="8"
+        fill="none"
+        stroke="#fbf0c4"
+        strokeWidth="0.9"
+        strokeDasharray="2 1.5"
+      />
+      {/* Embossed star inside wax seal */}
+      <path
+        d="M44 31.2 L45.5 35.1 L49.6 35.4 L46.4 37.9 L47.5 41.9 L44 39.6 L40.5 41.9 L41.6 37.9 L38.4 35.4 L42.5 35.1 Z"
+        fill="url(#jankies-gold-grad)"
+      />
+    </svg>
+  );
+}
+
+export function SealedEnvelopeState({
+  sealedCount = 0,
+  revealThreshold = 3,
+  heading = "THE ENVELOPE REMAINS SEALED",
+  compact = false,
+  action,
+}: {
+  sealedCount?: number;
+  revealThreshold?: number;
+  heading?: string;
+  compact?: boolean;
+  action?: React.ReactNode;
+}) {
+  const deckLabel = sealedCount === 1 ? "deck" : "decks";
+  return (
+    <div
+      className="sealed-envelope-card"
+      style={compact ? { padding: "18px 18px 16px" } : undefined}
+    >
+      <div style={{ marginBottom: compact ? 6 : 10 }}>
+        <SealedEnvelopeIcon size={compact ? 48 : 62} />
+      </div>
+      <div
+        className="font-display text-gold-foil"
+        style={{
+          fontSize: compact ? "0.95rem" : "1.12rem",
+          fontWeight: 800,
+          letterSpacing: "0.12em",
+          marginBottom: 6,
+        }}
+      >
+        {heading}
+      </div>
+      <p
+        className="font-editorial"
+        style={{
+          margin: "0 auto",
+          maxWidth: 500,
+          fontStyle: "italic",
+          fontSize: compact ? "0.9rem" : "0.98rem",
+          color: "var(--ink-linen)",
+          lineHeight: 1.45,
+        }}
+      >
+        The envelope remains sealed — a deck must reach {revealThreshold} votes to
+        unseal the podium.
+      </p>
+      {sealedCount > 0 && (
+        <p
+          className="tabular-nums"
+          style={{
+            margin: "10px auto 0",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "4px 12px",
+            borderRadius: 9999,
+            background: "rgba(201, 162, 39, 0.14)",
+            border: "1px solid var(--gold-border-subtle)",
+            fontSize: "0.78rem",
+            color: "var(--gold-champagne)",
+            fontWeight: 600,
+          }}
+        >
+          <span>🔒</span>
+          <span>
+            {sealedCount} {deckLabel} building momentum in the vault.
+          </span>
+        </p>
+      )}
+      {action && <div style={{ marginTop: 16 }}>{action}</div>}
+    </div>
+  );
+}
+
+export function SealedMoreNote({
+  sealedCount,
+  revealThreshold = 3,
+}: {
+  sealedCount: number;
+  revealThreshold?: number;
+}) {
+  if (sealedCount <= 0) return null;
+  const deckLabel = sealedCount === 1 ? "deck" : "decks";
+  return (
+    <p className="sealed-momentum-note tabular-nums">
+      🔒 {sealedCount} more {deckLabel} still sealed — unseal at {revealThreshold} votes.
+    </p>
+  );
+}
