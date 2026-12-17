@@ -53,17 +53,7 @@ export function ToastStack({
     <div
       aria-live="polite"
       aria-atomic="false"
-      style={{
-        position: "fixed",
-        right: 18,
-        bottom: 20,
-        zIndex: 80,
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        maxWidth: "min(360px, calc(100vw - 32px))",
-        pointerEvents: "none",
-      }}
+      className="toast-stack"
     >
       <AnimatePresence initial={false}>
         {toasts.map((toast) => {

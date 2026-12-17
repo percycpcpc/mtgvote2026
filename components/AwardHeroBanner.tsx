@@ -24,19 +24,52 @@ export function AwardHeroBanner({
   style,
 }: AwardHeroBannerProps) {
   const art = getAwardHeroImage(sortOrder);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(priority);
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
 
   useEffect(() => {
+    if (priority) {
+      setShouldLoad(true);
+      return;
+    }
+    if (shouldLoad) return;
+
+    const target = frameRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") {
+      setShouldLoad(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "100px 0px" }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [priority, shouldLoad]);
+
+  useEffect(() => {
     setImgFailed(false);
+    if (!shouldLoad) {
+      setImgLoaded(false);
+      return;
+    }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       setImgLoaded(true);
     } else {
       setImgLoaded(false);
     }
-  }, [sortOrder]);
+  }, [sortOrder, shouldLoad]);
 
   const showFallback = !art || imgFailed;
   const altText = art
@@ -60,10 +93,12 @@ export function AwardHeroBanner({
     .filter(Boolean)
     .join(" ");
 
+  const showDiamonds = variant === "stage" || variant === "ceremony";
+
   return (
-    <div className={frameClass} style={style}>
-      {/* Corner Art-Deco Diamonds */}
-      {variant !== "compact" && (
+    <div ref={frameRef} className={frameClass} style={style}>
+      {/* Corner Art-Deco Diamonds on ceremonial stage/ceremony frames only */}
+      {showDiamonds && (
         <>
           <span className="award-hero-diamond award-hero-diamond--tl" aria-hidden="true" />
           <span className="award-hero-diamond award-hero-diamond--tr" aria-hidden="true" />
@@ -74,6 +109,7 @@ export function AwardHeroBanner({
 
       <div
         className="award-hero-media"
+        data-lazy={priority ? "false" : "true"}
         data-loaded={imgLoaded || showFallback ? "true" : "false"}
       >
         {showFallback ? (
@@ -82,7 +118,7 @@ export function AwardHeroBanner({
               <AwardCategoryIcon sortOrder={sortOrder} size={iconSize} />
             </LaurelCrest>
           </div>
-        ) : (
+        ) : shouldLoad ? (
           <picture className="award-hero-picture">
             <source srcSet={art.webp} type="image/webp" />
             <img
@@ -99,7 +135,7 @@ export function AwardHeroBanner({
               className="award-hero-img"
             />
           </picture>
-        )}
+        ) : null}
       </div>
     </div>
   );

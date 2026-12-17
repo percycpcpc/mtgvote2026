@@ -22,6 +22,12 @@ import { ProfilePickerModal } from "./ProfilePickerModal";
 import { NominateModal } from "./NominateModal";
 import { CardInspectModal } from "./CardInspectModal";
 
+export interface ProfilePickerPrompt {
+  title?: string;
+  subtitle?: string;
+  onSuccess?: (member: MemberDTO) => void;
+}
+
 interface GalaContextValue {
   bootstrap: BootstrapResponse | null;
   loading: boolean;
@@ -32,7 +38,7 @@ interface GalaContextValue {
   setActorId: (id: string | null) => void;
   refreshBootstrap: (overrideViewerId?: string | null) => Promise<void>;
   addToast: (message: string, kind?: ToastKind, title?: string) => void;
-  openProfilePicker: () => void;
+  openProfilePicker: (prompt?: ProfilePickerPrompt) => void;
   openNominateModal: (onSuccess?: (entry: EntryDTO) => void) => void;
   inspectEntry: (entry: EntryDTO) => void;
   getOverallForEntry: (entryId: string) => OverallStandingDTO | null;
@@ -45,11 +51,12 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [actorId, setActorIdState] = useState<string | null>(null);
   const [actorHydrated, setActorHydrated] = useState(false);
-  const [snowEnabled, setSnowEnabled] = useState(true);
+  const [snowEnabled, setSnowEnabled] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
-  const [profileDismissed, setProfileDismissed] = useState(false);
+  const [pickerPrompt, setPickerPrompt] = useState<ProfilePickerPrompt | null>(null);
+  const pickerCallbackRef = useRef<((member: MemberDTO) => void) | undefined>(undefined);
   const [nominateOpen, setNominateOpen] = useState(false);
   const nominateCallbackRef = useRef<((entry: EntryDTO) => void) | undefined>(undefined);
   const [inspectedEntry, setInspectedEntry] = useState<EntryDTO | null>(null);
@@ -63,7 +70,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       const savedActor = window.localStorage.getItem(ACTOR_STORAGE_KEY);
       if (savedActor) setActorIdState(savedActor);
       const savedSnow = window.localStorage.getItem(SNOW_STORAGE_KEY);
-      if (savedSnow === "off") setSnowEnabled(false);
+      if (savedSnow === "on") setSnowEnabled(true);
     } catch {
       // ignore storage errors
     } finally {
@@ -131,19 +138,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(timer);
   }, [actorHydrated, refreshBootstrap]);
 
-  // Auto-open profile picker on first visit when no actor is chosen
-  useEffect(() => {
-    if (
-      actorHydrated &&
-      !loading &&
-      !actorId &&
-      !profileDismissed &&
-      bootstrap !== null
-    ) {
-      setProfilePickerOpen(true);
-    }
-  }, [actorHydrated, loading, actorId, profileDismissed, bootstrap]);
-
   const setActorId = useCallback(
     (id: string | null) => {
       setActorIdState(id);
@@ -155,7 +149,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       }
       if (id) {
         setProfilePickerOpen(false);
-        setProfileDismissed(true);
+        setPickerPrompt(null);
       }
       void refreshBootstrap(id);
     },
@@ -174,19 +168,34 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const openProfilePicker = useCallback(() => {
+  const openProfilePicker = useCallback((prompt?: ProfilePickerPrompt) => {
+    const validPrompt =
+      prompt && typeof prompt === "object" && !("nativeEvent" in prompt)
+        ? prompt
+        : null;
+    setPickerPrompt(validPrompt);
+    pickerCallbackRef.current = validPrompt?.onSuccess;
     setProfilePickerOpen(true);
   }, []);
 
-  const openNominateModal = useCallback((onSuccess?: (entry: EntryDTO) => void) => {
-    if (!actorIdRef.current) {
-      setProfilePickerOpen(true);
-      addToast("Check in with your guest badge before nominating a deck.", "audit");
-      return;
-    }
-    nominateCallbackRef.current = onSuccess;
-    setNominateOpen(true);
-  }, [addToast]);
+  const openNominateModal = useCallback(
+    (onSuccess?: (entry: EntryDTO) => void) => {
+      if (!actorIdRef.current) {
+        openProfilePicker({
+          title: "Who's nominating this deck?",
+          subtitle: "Pick your name so we know who filed the indictment.",
+          onSuccess: () => {
+            nominateCallbackRef.current = onSuccess;
+            setNominateOpen(true);
+          },
+        });
+        return;
+      }
+      nominateCallbackRef.current = onSuccess;
+      setNominateOpen(true);
+    },
+    [openProfilePicker]
+  );
 
   const inspectEntry = useCallback((entry: EntryDTO) => {
     setInspectedEntry(entry);
@@ -247,11 +256,21 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
         open={profilePickerOpen}
         members={bootstrap?.members ?? []}
         currentActorId={actorId}
+        title={pickerPrompt?.title}
+        subtitle={pickerPrompt?.subtitle}
         onSelect={(member) => {
+          const cb = pickerCallbackRef.current;
+          pickerCallbackRef.current = undefined;
           setActorId(member.id);
-          addToast(`Welcome to the red carpet, ${member.name}.`, "success", "VIP Check-In");
+          if (cb) {
+            cb(member);
+          } else {
+            addToast(`Welcome to the red carpet, ${member.name}.`, "success", "VIP Check-In");
+          }
         }}
         onCreated={async (member) => {
+          const cb = pickerCallbackRef.current;
+          pickerCallbackRef.current = undefined;
           await refreshBootstrap(member.id);
           setActorId(member.id);
           addToast(
@@ -259,10 +278,12 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
             "success",
             "New Guest Enrolled"
           );
+          cb?.(member);
         }}
         onClose={() => {
+          pickerCallbackRef.current = undefined;
+          setPickerPrompt(null);
           setProfilePickerOpen(false);
-          setProfileDismissed(true);
         }}
       />
       <NominateModal

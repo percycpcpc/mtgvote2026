@@ -57,22 +57,31 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   const [dragRank, setDragRank] = useState<"1" | "2" | "3" | null>(null);
 
   const isDirtyRef = useRef(false);
+  const draftRef = useRef<BallotRanks>(EMPTY_BALLOT);
+  const prevAwardIdRef = useRef<string | null>(null);
+  const prevActorIdRef = useRef<string | null>(null);
+  const fetchSeqRef = useRef(0);
+
   const isDirty = !sameBallot(draft, savedBallot);
   isDirtyRef.current = isDirty;
+  draftRef.current = draft;
 
   const fetchResults = useCallback(
     async (syncDraft = false) => {
+      const seq = ++fetchSeqRef.current;
       try {
         const url = actorId
           ? `/api/awards/${encodeURIComponent(awardId)}/results?viewerId=${encodeURIComponent(actorId)}`
           : `/api/awards/${encodeURIComponent(awardId)}/results`;
         const res = await fetch(url, { cache: "no-store" });
+        if (seq !== fetchSeqRef.current) return;
         if (res.status === 404) {
           setNotFound(true);
           return;
         }
         if (!res.ok) return;
         const json = (await res.json()) as AwardResultsResponse;
+        if (seq !== fetchSeqRef.current) return;
         setData(json);
         setSavedBallot(json.viewerBallot);
         if (syncDraft || !isDirtyRef.current) {
@@ -81,17 +90,37 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       } catch (err) {
         console.error("Failed to fetch award results:", err);
       } finally {
-        setLoading(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [awardId, actorId]
   );
 
   useEffect(() => {
-    setLoading(true);
-    setNotFound(false);
+    const isSameAward = prevAwardIdRef.current === awardId;
+    const wasGuest = prevActorIdRef.current === null;
+    prevAwardIdRef.current = awardId;
+    prevActorIdRef.current = actorId;
+
+    if (!isSameAward) {
+      setLoading(true);
+      setNotFound(false);
+      setDraft(EMPTY_BALLOT);
+      setSavedBallot(EMPTY_BALLOT);
+      void fetchResults(true);
+      return;
+    }
+
+    // Signing in from guest mode with provisional Top-3 picks MUST preserve draft
+    if (wasGuest && actorId && filledCount(draftRef.current) > 0) {
+      void fetchResults(false);
+      return;
+    }
+
     void fetchResults(true);
-  }, [fetchResults]);
+  }, [awardId, actorId, fetchResults]);
 
   // Poll every 6s while tab visible
   useEffect(() => {
@@ -191,12 +220,6 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   };
 
   const assignRank = (entryId: string, rank: 1 | 2 | 3) => {
-    if (!actorId) {
-      openProfilePicker();
-      addToast("Sign in with your guest badge to fill out your ballot.", "audit");
-      return;
-    }
-
     const key = String(rank) as "1" | "2" | "3";
     setDraft((prev) => {
       const next: BallotRanks = { ...prev };
@@ -233,7 +256,17 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     event?: React.MouseEvent<HTMLButtonElement>
   ) => {
     if (!actorId) {
-      openProfilePicker();
+      openProfilePicker({
+        title: "Who's sealing this ballot?",
+        subtitle: "Pick your name so we know who to blame.",
+        onSuccess: (member) => {
+          addToast(
+            `Signed in as ${member.name}. Your picks are ready — tap Seal Ballot to submit.`,
+            "info",
+            "Ready to Seal"
+          );
+        },
+      });
       return;
     }
 
@@ -308,8 +341,10 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
 
   const handleToggleUpvote = async (entry: EntryDTO) => {
     if (!actorId) {
-      openProfilePicker();
-      addToast("Check in with your guest badge before applauding a deck.", "audit");
+      openProfilePicker({
+        title: "Who's dropping Table Salt?",
+        subtitle: "Pick your name so we know who applauded this deck.",
+      });
       return;
     }
 
@@ -1216,7 +1251,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             <aside
               className="desktop-ballot-col"
               aria-label="Your Official Ballot"
-              style={{ position: "sticky", top: 112 }}
+              style={{ position: "sticky", top: 76 }}
             >
               <div className="jankies-plaque" style={{ padding: "22px 20px 20px" }}>
                 <div style={{ textAlign: "center", marginBottom: 14 }}>
@@ -1227,16 +1262,15 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                     YOUR BALLOT
                   </h2>
                   <div
-                    className="font-script"
                     style={{
-                      fontSize: "1.45rem",
-                      color: "var(--gold-champagne)",
-                      marginTop: 2,
+                      fontSize: "0.82rem",
+                      color: "var(--ink-linen)",
+                      marginTop: 4,
                     }}
                   >
-                    Ranked Choice • Top 3
+                    Ranked Choice · Top 3
                   </div>
-                  {actor && (
+                  {actor ? (
                     <div
                       style={{
                         marginTop: 6,
@@ -1245,6 +1279,16 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                       }}
                     >
                       Voting as <strong style={{ color: actor.color }}>{actor.name}</strong>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        fontSize: "0.74rem",
+                        color: "var(--ink-muted)",
+                      }}
+                    >
+                      Guest mode — pick your Top 3, then sign in to seal
                     </div>
                   )}
                 </div>
