@@ -1,0 +1,102 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Member {
+  id               String      @id @default(uuid())
+  name             String      @unique
+  color            String
+  createdAt        DateTime    @default(now())
+  ownedEntries     Entry[]     @relation("EntryOwner")
+  submittedEntries Entry[]     @relation("EntrySubmitter")
+  ballots          Ballot[]
+  upvotes          Upvote[]
+  events           VoteEvent[]
+}
+
+model Award {
+  id        String   @id @default(uuid())
+  title     String
+  citation  String
+  sortOrder Int      @unique
+  createdAt DateTime @default(now())
+  ballots   Ballot[]
+  upvotes   Upvote[]
+}
+
+model Entry {
+  id            String   @id @default(uuid())
+  scryfallId    String
+  commanderName String
+  imageUrl      String
+  artCropUrl    String
+  setCode       String
+  colors        String[]
+  deckName      String   @default("")
+  tagline       String   @default("")
+  ownerId       String
+  submittedById String
+  isDemo        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  owner       Member   @relation("EntryOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  submittedBy Member   @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
+  ballots     Ballot[]
+  upvotes     Upvote[]
+
+  @@index([ownerId])
+}
+
+model Ballot {
+  id        String   @id @default(uuid())
+  awardId   String
+  entryId   String
+  memberId  String
+  rank      Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  award  Award  @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  entry  Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([awardId, memberId, rank])
+  @@unique([awardId, memberId, entryId])
+  @@index([awardId])
+  @@index([memberId])
+}
+
+model Upvote {
+  id        String   @id @default(uuid())
+  awardId   String
+  entryId   String
+  memberId  String
+  createdAt DateTime @default(now())
+
+  award  Award  @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  entry  Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([awardId, entryId, memberId])
+  @@index([awardId])
+}
+
+model VoteEvent {
+  id            String   @id @default(uuid())
+  memberId      String?
+  memberName    String
+  memberColor   String
+  awardTitle    String
+  commanderName String
+  action        String
+  createdAt     DateTime @default(now())
+
+  member Member? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}

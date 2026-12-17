@@ -1,0 +1,56 @@
+import type { Award, Entry, Member, VoteEvent } from "@prisma/client";
+import type { AwardDTO, EntryDTO, MemberDTO, VoteEventDTO } from "./types";
+
+export function serializeMember(m: Member): MemberDTO {
+  return {
+    id: m.id,
+    name: m.name,
+    color: m.color,
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
+export function serializeAward(a: Award): AwardDTO {
+  return {
+    id: a.id,
+    title: a.title,
+    citation: a.citation,
+    sortOrder: a.sortOrder,
+    createdAt: a.createdAt.toISOString(),
+  };
+}
+
+export function serializeEntry(
+  e: Entry & { owner: Member; submittedBy: Member }
+): EntryDTO {
+  return {
+    id: e.id,
+    scryfallId: e.scryfallId,
+    commanderName: e.commanderName,
+    imageUrl: e.imageUrl,
+    artCropUrl: e.artCropUrl,
+    setCode: e.setCode,
+    colors: e.colors,
+    deckName: e.deckName,
+    tagline: e.tagline,
+    ownerId: e.ownerId,
+    submittedById: e.submittedById,
+    isDemo: e.isDemo,
+    createdAt: e.createdAt.toISOString(),
+    owner: serializeMember(e.owner),
+    submittedBy: serializeMember(e.submittedBy),
+  };
+}
+
+export function serializeVoteEvent(ev: VoteEvent): VoteEventDTO {
+  return {
+    id: ev.id,
+    memberId: ev.memberId,
+    memberName: ev.memberName,
+    memberColor: ev.memberColor,
+    awardTitle: ev.awardTitle,
+    commanderName: ev.commanderName,
+    action: ev.action,
+    createdAt: ev.createdAt.toISOString(),
+  };
+}
