@@ -4,6 +4,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { AWARD_REVEAL_THRESHOLD, COPY, POLL_INTERVAL_MS } from "@/lib/constants";
 import { seededShuffle } from "@/lib/shuffle";
+import {
+  EMPTY_BALLOT,
+  applySaltSelection,
+  filledCount,
+  formatDeckDisplayName,
+  getEntryRank,
+  getRankedIds,
+  moveBallotSlot,
+  removeBallotSlot,
+  sameBallot,
+  swapBallotSlots,
+  toggleRankPick,
+  type BallotSlotKey,
+} from "@/lib/voting-helpers";
 import type {
   AwardResultsResponse,
   AwardStandingDTO,
@@ -11,35 +25,11 @@ import type {
   EntryDTO,
 } from "@/lib/types";
 import { useGala } from "./GalaContext";
-import { AwardHeroBanner } from "./AwardHeroBanner";
-import { CommanderCard3D } from "./CommanderCard3D";
 import { fireBallotConfetti } from "./SnowTinselCanvas";
-import {
-  DecoDivider,
-  ManaPipBadges,
-  SealedEnvelopeState,
-  SealedMoreNote,
-  SteppedMeter,
-  getAwardAccent,
-} from "./Ornaments";
-
-const EMPTY_BALLOT: BallotRanks = { "1": null, "2": null, "3": null };
-
-function sameBallot(a: BallotRanks, b: BallotRanks): boolean {
-  return a["1"] === b["1"] && a["2"] === b["2"] && a["3"] === b["3"];
-}
-
-function filledCount(b: BallotRanks): number {
-  return Number(Boolean(b["1"])) + Number(Boolean(b["2"])) + Number(Boolean(b["3"]));
-}
-
-function rankLabelText(rank: 1 | 2 | 3): string {
-  return rank === 1 ? "1st" : rank === 2 ? "2nd" : "3rd";
-}
-
-function rankAccentHex(rank: 1 | 2 | 3): string {
-  return rank === 1 ? "#c0fc49" : rank === 2 ? "#39ecff" : "#ff64ac";
-}
+import { AwardBanner, MobileAwardStickyBar } from "./voting/AwardBanner";
+import { NomineeCard } from "./voting/NomineeCard";
+import { PaperBallot } from "./voting/PaperBallot";
+import { RevealedStandingsPanel } from "./voting/RevealedStandingsPanel";
 
 export function AwardStageClient({
   awardId,
@@ -49,6 +39,7 @@ export function AwardStageClient({
   initialUnseal?: boolean;
 }) {
   const {
+    bootstrap,
     actorId,
     actor,
     addToast,
@@ -65,29 +56,40 @@ export function AwardStageClient({
 
   const [draft, setDraft] = useState<BallotRanks>(EMPTY_BALLOT);
   const [savedBallot, setSavedBallot] = useState<BallotRanks>(EMPTY_BALLOT);
+  const [queuedSaltAdds, setQueuedSaltAdds] = useState<string[]>([]);
+  const [queuedSaltRemovals, setQueuedSaltRemovals] = useState<string[]>([]);
+
   const [savingBallot, setSavingBallot] = useState(false);
   const [withdrawingBallot, setWithdrawingBallot] = useState(false);
   const [isEditingSealed, setIsEditingSealed] = useState(false);
   const [unsealConfirmOpen, setUnsealConfirmOpen] = useState(false);
   const [includeUpvotesOnWithdraw, setIncludeUpvotesOnWithdraw] = useState(false);
   const [upvotingIds, setUpvotingIds] = useState<Record<string, boolean>>({});
-  const [sortBy, setSortBy] = useState<"shuffled" | "name" | "owner" | "score">("shuffled");
+
+  const [ballotFeedback, setBallotFeedback] = useState<string | null>(null);
+  const [ballotError, setBallotError] = useState<string | null>(null);
+  const [mobileBallotOpen, setMobileBallotOpen] = useState(false);
+  const [standingsOpen, setStandingsOpen] = useState(false);
+
+  const [sortBy, setSortBy] = useState<"shuffled" | "name" | "owner" | "score">(
+    "shuffled"
+  );
   const [searchText, setSearchText] = useState("");
-  const [mobileLeadersOpen, setMobileLeadersOpen] = useState(false);
-  const [dragRank, setDragRank] = useState<"1" | "2" | "3" | null>(null);
 
   const isDirtyRef = useRef(false);
   const draftRef = useRef<BallotRanks>(EMPTY_BALLOT);
+  const queuedSaltAddsRef = useRef<string[]>([]);
   const prevAwardIdRef = useRef<string | null>(null);
   const prevActorIdRef = useRef<string | null>(null);
   const fetchSeqRef = useRef(0);
   const consumedInitialUnsealRef = useRef(false);
-  const unsealDesktopWrapRef = useRef<HTMLDivElement>(null);
-  const unsealMobileWrapRef = useRef<HTMLDivElement>(null);
+  const ballotContainerRef = useRef<HTMLDivElement | null>(null);
+  const standingsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const isDirty = !sameBallot(draft, savedBallot);
   isDirtyRef.current = isDirty;
   draftRef.current = draft;
+  queuedSaltAddsRef.current = queuedSaltAdds;
 
   const fetchResults = useCallback(
     async (syncDraft = false) => {
@@ -132,25 +134,40 @@ export function AwardStageClient({
       setNotFound(false);
       setDraft(EMPTY_BALLOT);
       setSavedBallot(EMPTY_BALLOT);
+      setQueuedSaltAdds([]);
+      setQueuedSaltRemovals([]);
       setIsEditingSealed(false);
       setUnsealConfirmOpen(false);
       setIncludeUpvotesOnWithdraw(false);
+      setBallotFeedback(null);
+      setBallotError(null);
+      setMobileBallotOpen(false);
+      setStandingsOpen(false);
+      setSearchText("");
       consumedInitialUnsealRef.current = false;
       void fetchResults(true);
       return;
     }
 
-    setIsEditingSealed(false);
     setUnsealConfirmOpen(false);
     setIncludeUpvotesOnWithdraw(false);
+    setBallotError(null);
     consumedInitialUnsealRef.current = false;
 
-    // Signing in from guest mode with provisional Top-3 picks MUST preserve draft
-    if (wasGuest && actorId && filledCount(draftRef.current) > 0) {
+    // Signing in from guest mode with provisional Top-3 (or Table Salt) MUST preserve draft
+    if (
+      wasGuest &&
+      actorId &&
+      (filledCount(draftRef.current) > 0 || queuedSaltAddsRef.current.length > 0)
+    ) {
+      setIsEditingSealed(true);
       void fetchResults(false);
       return;
     }
 
+    setIsEditingSealed(false);
+    setQueuedSaltAdds([]);
+    setQueuedSaltRemovals([]);
     void fetchResults(true);
   }, [awardId, actorId, fetchResults]);
 
@@ -164,7 +181,6 @@ export function AwardStageClient({
 
   useEffect(() => {
     if (filledCount(savedBallot) === 0) {
-      setIsEditingSealed(false);
       setUnsealConfirmOpen(false);
       setIncludeUpvotesOnWithdraw(false);
     }
@@ -181,9 +197,8 @@ export function AwardStageClient({
       if (withdrawingBallot) return;
       const target = e.target as Node | null;
       if (!target) return;
-      const inDesktop = unsealDesktopWrapRef.current?.contains(target) ?? false;
-      const inMobile = unsealMobileWrapRef.current?.contains(target) ?? false;
-      if (!inDesktop && !inMobile) {
+      const inBallot = ballotContainerRef.current?.contains(target) ?? false;
+      if (!inBallot) {
         setUnsealConfirmOpen(false);
       }
     };
@@ -229,9 +244,31 @@ export function AwardStageClient({
     return map;
   }, [standings]);
 
-  const viewerUpvotedSet = useMemo(
-    () => new Set(data?.viewerUpvotedEntryIds ?? []),
+  const serverSaltedIds = useMemo(
+    () => data?.viewerUpvotedEntryIds ?? [],
     [data?.viewerUpvotedEntryIds]
+  );
+
+  const effectiveSaltedIds = useMemo(() => {
+    const rankedSet = new Set(getRankedIds(draft));
+    const removalSet = new Set(queuedSaltRemovals);
+    const merged: string[] = [];
+    for (const id of serverSaltedIds) {
+      if (!removalSet.has(id) && !rankedSet.has(id) && !merged.includes(id)) {
+        merged.push(id);
+      }
+    }
+    for (const id of queuedSaltAdds) {
+      if (!rankedSet.has(id) && !merged.includes(id)) {
+        merged.push(id);
+      }
+    }
+    return merged;
+  }, [serverSaltedIds, queuedSaltAdds, queuedSaltRemovals, draft]);
+
+  const effectiveSaltedSet = useMemo(
+    () => new Set(effectiveSaltedIds),
+    [effectiveSaltedIds]
   );
 
   // Deterministic seeded shuffle per (awardId, viewer) — polling never reshuffles cards
@@ -253,7 +290,9 @@ export function AwardStageClient({
     });
     if (sortBy === "name") {
       return [...list].sort((a, b) =>
-        (a.deckName || a.commanderName).localeCompare(b.deckName || b.commanderName)
+        formatDeckDisplayName(a.deckName, a.commanderName).localeCompare(
+          formatDeckDisplayName(b.deckName, b.commanderName)
+        )
       );
     }
     if (sortBy === "owner") {
@@ -272,66 +311,298 @@ export function AwardStageClient({
     return list;
   }, [shuffledEntries, searchText, sortBy, revealedIndexById]);
 
-  const top3 = standings.slice(0, 3);
-  const maxScore = Math.max(1, standings[0]?.totalScore ?? 1);
+  const hadSavedBallot = filledCount(savedBallot) > 0;
+  const hasPendingSaltChanges =
+    queuedSaltAdds.length > 0 || queuedSaltRemovals.length > 0;
+  const isLockedSavedView =
+    hadSavedBallot && !isEditingSealed && !isDirty && !hasPendingSaltChanges;
 
-  const getDraftRank = (entryId: string): 1 | 2 | 3 | null => {
-    if (draft["1"] === entryId) return 1;
-    if (draft["2"] === entryId) return 2;
-    if (draft["3"] === entryId) return 3;
-    return null;
-  };
+  const anySaltBusy = useMemo(
+    () => Object.values(upvotingIds).some(Boolean),
+    [upvotingIds]
+  );
 
-  const getSavedRank = (entryId: string): 1 | 2 | 3 | null => {
-    if (savedBallot["1"] === entryId) return 1;
-    if (savedBallot["2"] === entryId) return 2;
-    if (savedBallot["3"] === entryId) return 3;
-    return null;
-  };
+  const sendSaltRequest = useCallback(
+    async (
+      entryId: string,
+      method: "POST" | "DELETE",
+      entryLabel: string,
+      silent = false
+    ): Promise<boolean> => {
+      if (!actorId) return false;
+      const prevData = data;
+      const adding = method === "POST";
 
-  const assignRank = (entryId: string, rank: 1 | 2 | 3) => {
-    const key = String(rank) as "1" | "2" | "3";
-    setDraft((prev) => {
-      const next: BallotRanks = { ...prev };
-      if (next[key] === entryId) {
-        next[key] = null;
-        return next;
+      setUpvotingIds((prev) => ({ ...prev, [entryId]: true }));
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextIds = adding
+          ? Array.from(new Set([...prev.viewerUpvotedEntryIds, entryId]))
+          : prev.viewerUpvotedEntryIds.filter((id) => id !== entryId);
+        return {
+          ...prev,
+          viewerUpvotedEntryIds: nextIds,
+          standings: prev.standings.map((s) => {
+            if (s.entry.id !== entryId) return s;
+            const delta = adding ? 1 : -1;
+            return {
+              ...s,
+              viewerUpvoted: adding,
+              upvoteCount: Math.max(0, s.upvoteCount + delta),
+              voteCount: Math.max(0, s.voteCount + delta),
+              totalScore: Math.max(0, s.totalScore + delta),
+            };
+          }),
+        };
+      });
+
+      try {
+        const res = await fetch(
+          `/api/awards/${encodeURIComponent(awardId)}/upvote`,
+          {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ actorId, entryId }),
+          }
+        );
+        const json = (await res.json()) as AwardResultsResponse & {
+          error?: string;
+          selfVoted?: boolean;
+          newlyCreated?: boolean;
+        };
+
+        if (!res.ok) {
+          if (prevData) setData(prevData);
+          const msg = json.error || "Unable to update Table Salt vote.";
+          setBallotError(msg);
+          addToast(
+            msg,
+            res.status === 409 ? "audit" : "error",
+            res.status === 409 ? "Podium Conflict" : "Vote Error"
+          );
+          return false;
+        }
+
+        setData(json);
+        if (!silent) {
+          if (adding && json.selfVoted) {
+            addToast(COPY.selfVoteToast, "audit", "Self-Vote Alert");
+          } else if (adding && json.newlyCreated) {
+            addToast(
+              `Table Salt +1 logged for ${entryLabel}.`,
+              "info",
+              "Table Salt +1"
+            );
+          }
+        }
+        void refreshBootstrap();
+        return true;
+      } catch {
+        if (prevData) setData(prevData);
+        setBallotError(COPY.networkRetryError);
+        addToast(COPY.networkRetryError, "error");
+        return false;
+      } finally {
+        setUpvotingIds((prev) => ({ ...prev, [entryId]: false }));
       }
-      for (const slot of ["1", "2", "3"] as const) {
-        if (next[slot] === entryId) {
-          next[slot] = null;
+    },
+    [actorId, awardId, data, addToast, refreshBootstrap]
+  );
+
+  const handleTogglePick = useCallback(
+    (entry: EntryDTO) => {
+      if (isLockedSavedView) return;
+      const label = formatDeckDisplayName(entry.deckName, entry.commanderName);
+      const res = toggleRankPick(draft, effectiveSaltedIds, entry.id, label);
+
+      if (res.blocked) {
+        const msg = res.feedback || "Remove a pick to make room.";
+        setBallotFeedback(msg);
+        addToast(msg, "info", "Ballot Full (3/3)");
+        return;
+      }
+
+      setDraft(res.ranks);
+      setBallotError(null);
+
+      if (res.removedSalt) {
+        const msg =
+          res.feedback ||
+          `Removed Table Salt from ${label} so it can take a podium spot.`;
+        setBallotFeedback(msg);
+        setQueuedSaltAdds((prev) => prev.filter((id) => id !== entry.id));
+
+        if (actorId && serverSaltedIds.includes(entry.id)) {
+          setQueuedSaltRemovals((prev) =>
+            prev.includes(entry.id) ? prev : [...prev, entry.id]
+          );
+          void sendSaltRequest(entry.id, "DELETE", label, true).then((ok) => {
+            if (ok) {
+              setQueuedSaltRemovals((prev) => prev.filter((id) => id !== entry.id));
+            }
+          });
+        }
+        addToast(msg, "info", "Podium Promotion");
+      } else {
+        setBallotFeedback(null);
+      }
+    },
+    [
+      isLockedSavedView,
+      draft,
+      effectiveSaltedIds,
+      actorId,
+      serverSaltedIds,
+      sendSaltRequest,
+      addToast,
+    ]
+  );
+
+  const handleSaltChange = useCallback(
+    async (entryId: string | null, mode: "dropdown" | "toggle") => {
+      if (isLockedSavedView) return;
+      const targetEntry = entryId ? entryById.get(entryId) ?? null : null;
+      const label = targetEntry
+        ? formatDeckDisplayName(targetEntry.deckName, targetEntry.commanderName)
+        : "";
+
+      const res = applySaltSelection(
+        draft,
+        effectiveSaltedIds,
+        entryId,
+        label,
+        mode
+      );
+
+      setBallotError(null);
+
+      if (res.removedFromRank) {
+        setDraft(res.ranks);
+      }
+
+      if (res.feedback) {
+        setBallotFeedback(res.feedback);
+        addToast(res.feedback, "info", "Table Salt +1");
+      } else {
+        setBallotFeedback(null);
+      }
+
+      // Guest mode: stage Table Salt locally and persist after sign-in + save
+      if (!actorId) {
+        setQueuedSaltAdds(res.saltedIds);
+        if (res.addedEntryId && label) {
+          setBallotFeedback(
+            `Table Salt (+1) selected for ${label}. Sign in when saving to lock it in.`
+          );
+        }
+        return;
+      }
+
+      // Handle removals
+      for (const removeId of res.removedEntryIds) {
+        setQueuedSaltAdds((prev) => prev.filter((id) => id !== removeId));
+        if (serverSaltedIds.includes(removeId)) {
+          const rmEntry = entryById.get(removeId);
+          const rmLabel = rmEntry
+            ? formatDeckDisplayName(rmEntry.deckName, rmEntry.commanderName)
+            : "deck";
+          await sendSaltRequest(removeId, "DELETE", rmLabel, true);
         }
       }
-      next[key] = entryId;
-      return next;
-    });
+
+      // Handle addition
+      if (res.addedEntryId) {
+        const addId = res.addedEntryId;
+        setQueuedSaltRemovals((prev) => prev.filter((id) => id !== addId));
+
+        // If this deck is still in the server's saved Top 3 (removed only in unsaved draft),
+        // queue the upvote and apply it cleanly right after PUT /ballot succeeds.
+        const stillInServerBallot = getEntryRank(savedBallot, addId) !== null;
+        if (stillInServerBallot) {
+          setQueuedSaltAdds((prev) =>
+            prev.includes(addId) ? prev : [...prev, addId]
+          );
+          const queuedMsg = res.feedback
+            ? `${res.feedback} Save changes to apply.`
+            : `Table Salt (+1) queued for ${label} — save changes to apply.`;
+          setBallotFeedback(queuedMsg);
+          return;
+        }
+
+        await sendSaltRequest(addId, "POST", label);
+      }
+    },
+    [
+      isLockedSavedView,
+      entryById,
+      draft,
+      effectiveSaltedIds,
+      actorId,
+      serverSaltedIds,
+      savedBallot,
+      sendSaltRequest,
+      addToast,
+    ]
+  );
+
+  const handleMoveSlot = (slot: BallotSlotKey, direction: "up" | "down") => {
+    if (isLockedSavedView) return;
+    setDraft((prev) => moveBallotSlot(prev, slot, direction));
+    setBallotError(null);
   };
 
-  const removeSlot = (slot: "1" | "2" | "3") => {
-    setDraft((prev) => ({ ...prev, [slot]: null }));
+  const handleRemoveSlot = (slot: BallotSlotKey) => {
+    if (isLockedSavedView) return;
+    setDraft((prev) => removeBallotSlot(prev, slot));
+    setBallotError(null);
+    setBallotFeedback(null);
   };
 
-  const swapSlots = (a: "1" | "2" | "3", b: "1" | "2" | "3") => {
-    if (a === b) return;
-    setDraft((prev) => ({
-      ...prev,
-      [a]: prev[b],
-      [b]: prev[a],
-    }));
+  const handleSwapSlots = (from: BallotSlotKey, to: BallotSlotKey) => {
+    if (isLockedSavedView) return;
+    setDraft((prev) => swapBallotSlots(prev, from, to));
+    setBallotError(null);
+  };
+
+  const handleEnterEditSealed = () => {
+    setUnsealConfirmOpen(false);
+    setIncludeUpvotesOnWithdraw(false);
+    setBallotError(null);
+    setBallotFeedback(null);
+    setIsEditingSealed(true);
+  };
+
+  const handleCancelEdit = () => {
+    setDraft(savedBallot);
+    setQueuedSaltAdds([]);
+    setQueuedSaltRemovals([]);
+    setIsEditingSealed(false);
+    setUnsealConfirmOpen(false);
+    setBallotError(null);
+    setBallotFeedback(null);
   };
 
   const handleSaveBallot = async (
     event?: React.MouseEvent<HTMLButtonElement>
   ) => {
+    if (isLockedSavedView) {
+      handleEnterEditSealed();
+      return;
+    }
+
     if (!actorId) {
       openProfilePicker({
-        title: "Who's sealing this ballot?",
-        subtitle: "Pick your name so we know who to blame. Your picks stay right here.",
+        title: "Who's saving this ballot?",
+        subtitle:
+          "Pick your name so we know who to blame. Your picks stay right here.",
         onSuccess: (member) => {
+          setBallotFeedback(
+            `Signed in as ${member.name}. Tap Save vote to lock in your picks.`
+          );
           addToast(
-            `Signed in as ${member.name}. Your picks are ready — tap Seal Ballot to lock them in.`,
+            `Signed in as ${member.name}. Your picks are ready — tap Save vote to lock them in.`,
             "info",
-            "Ready to Seal"
+            "Ready to Save"
           );
         },
       });
@@ -341,40 +612,78 @@ export function AwardStageClient({
     const originX = event ? event.clientX : undefined;
     const originY = event ? event.clientY : undefined;
 
-    const prevSaved = savedBallot;
-    const prevData = data;
     setSavingBallot(true);
+    setBallotError(null);
 
     try {
-      const res = await fetch(`/api/awards/${encodeURIComponent(awardId)}/ballot`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorId,
-          ranks: draft,
-        }),
-      });
-      const json = (await res.json()) as AwardResultsResponse & {
+      const res = await fetch(
+        `/api/awards/${encodeURIComponent(awardId)}/ballot`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actorId,
+            ranks: draft,
+          }),
+        }
+      );
+
+      let json: (AwardResultsResponse & {
         error?: string;
         selfVoted?: boolean;
         removedUpvotesCount?: number;
         isAmendment?: boolean;
         isClear?: boolean;
-      };
+      }) | null = null;
+      try {
+        json = await res.json();
+      } catch {
+        json = null;
+      }
 
-      if (!res.ok) {
-        setSavedBallot(prevSaved);
-        if (prevData) setData(prevData);
-        addToast(json.error || COPY.networkRetryError, "error");
+      if (!res.ok || !json) {
+        const errMsg = json?.error || COPY.networkRetryError;
+        setBallotError(errMsg);
+        addToast(errMsg, "error", "Could Not Save");
         return;
       }
 
-      setData(json);
-      setSavedBallot(json.viewerBallot);
-      setDraft(json.viewerBallot);
+      let latestResult: AwardResultsResponse = json;
+      const savedRankedSet = new Set(getRankedIds(json.viewerBallot));
+      const saltsToApply = queuedSaltAdds.filter(
+        (id) =>
+          !savedRankedSet.has(id) &&
+          !json!.viewerUpvotedEntryIds.includes(id)
+      );
+
+      for (const saltEntryId of saltsToApply) {
+        try {
+          const upRes = await fetch(
+            `/api/awards/${encodeURIComponent(awardId)}/upvote`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ actorId, entryId: saltEntryId }),
+            }
+          );
+          if (upRes.ok) {
+            latestResult = (await upRes.json()) as AwardResultsResponse;
+          }
+        } catch {
+          // Best-effort follow-up for staged Table Salt
+        }
+      }
+
+      setData(latestResult);
+      setSavedBallot(latestResult.viewerBallot);
+      setDraft(latestResult.viewerBallot);
+      setQueuedSaltAdds([]);
+      setQueuedSaltRemovals([]);
       setIsEditingSealed(false);
       setUnsealConfirmOpen(false);
       setIncludeUpvotesOnWithdraw(false);
+      setBallotError(null);
+      setBallotFeedback(null);
 
       if (!json.isClear) {
         fireBallotConfetti(originX, originY);
@@ -383,9 +692,9 @@ export function AwardStageClient({
       if (json.isClear) {
         addToast(COPY.ballotClearedToast, "info", "Ballot Cleared");
       } else if (json.isAmendment) {
-        addToast(COPY.ballotAmendedToast, "success", "Ballot Updated");
+        addToast(COPY.ballotAmendedToast, "success", "Vote Updated");
       } else {
-        addToast(COPY.ballotSealedToast, "success", "Ballot Sealed");
+        addToast(COPY.ballotSealedToast, "success", "Vote Saved");
       }
 
       if (json.removedUpvotesCount && json.removedUpvotesCount > 0) {
@@ -402,9 +711,8 @@ export function AwardStageClient({
 
       void refreshBootstrap();
     } catch {
-      setSavedBallot(prevSaved);
-      if (prevData) setData(prevData);
-      addToast(COPY.networkRetryError, "error");
+      setBallotError(COPY.networkRetryError);
+      addToast(COPY.networkRetryError, "error", "Could Not Save");
     } finally {
       setSavingBallot(false);
     }
@@ -413,23 +721,9 @@ export function AwardStageClient({
   const handleToggleUnsealConfirm = () => {
     if (withdrawingBallot || savingBallot) return;
     setUnsealConfirmOpen((prev) => {
-      if (!prev) {
-        setIncludeUpvotesOnWithdraw(false);
-      }
+      if (!prev) setIncludeUpvotesOnWithdraw(false);
       return !prev;
     });
-  };
-
-  const handleEnterEditSealed = () => {
-    setUnsealConfirmOpen(false);
-    setIncludeUpvotesOnWithdraw(false);
-    setIsEditingSealed(true);
-  };
-
-  const handleCancelEditSealed = () => {
-    setDraft(savedBallot);
-    setIsEditingSealed(false);
-    setUnsealConfirmOpen(false);
   };
 
   const handleWithdrawBallot = async () => {
@@ -438,6 +732,7 @@ export function AwardStageClient({
     const prevSaved = savedBallot;
     const prevData = data;
     setWithdrawingBallot(true);
+    setBallotError(null);
 
     try {
       const res = await fetch(
@@ -462,16 +757,21 @@ export function AwardStageClient({
       if (!res.ok) {
         setSavedBallot(prevSaved);
         if (prevData) setData(prevData);
-        addToast(json.error || COPY.networkRetryError, "error");
+        const msg = json.error || COPY.networkRetryError;
+        setBallotError(msg);
+        addToast(msg, "error");
         return;
       }
 
       setData(json);
       setSavedBallot(json.viewerBallot);
       setDraft(json.viewerBallot);
+      setQueuedSaltAdds([]);
+      setQueuedSaltRemovals([]);
       setIsEditingSealed(false);
       setUnsealConfirmOpen(false);
       setIncludeUpvotesOnWithdraw(false);
+      setBallotFeedback("Ballot withdrawn. Pick 1–3 decks anytime to vote again.");
 
       addToast(COPY.ballotWithdrawnToast, "info", "Ballot Unsealed");
 
@@ -489,97 +789,34 @@ export function AwardStageClient({
     } catch {
       setSavedBallot(prevSaved);
       if (prevData) setData(prevData);
+      setBallotError(COPY.networkRetryError);
       addToast(COPY.networkRetryError, "error");
     } finally {
       setWithdrawingBallot(false);
     }
   };
 
-  const handleToggleUpvote = async (entry: EntryDTO) => {
-    if (!actorId) {
-      openProfilePicker({
-        title: "Who's dropping Table Salt?",
-        subtitle: "Pick your name so we know who tossed salt at this deck.",
-      });
-      return;
-    }
-
-    const entryId = entry.id;
-    if (upvotingIds[entryId]) return;
-
-    const currentlyUpvoted = viewerUpvotedSet.has(entryId);
-    const prevData = data;
-
-    setUpvotingIds((prev) => ({ ...prev, [entryId]: true }));
-
-    setData((prev) => {
-      if (!prev) return prev;
-      const nextUpvotedIds = currentlyUpvoted
-        ? prev.viewerUpvotedEntryIds.filter((id) => id !== entryId)
-        : Array.from(new Set([...prev.viewerUpvotedEntryIds, entryId]));
-
-      return {
-        ...prev,
-        viewerUpvotedEntryIds: nextUpvotedIds,
-        standings: prev.standings.map((s) => {
-          if (s.entry.id !== entryId) return s;
-          const delta = currentlyUpvoted ? -1 : 1;
-          return {
-            ...s,
-            viewerUpvoted: !currentlyUpvoted,
-            upvoteCount: Math.max(0, s.upvoteCount + delta),
-            voteCount: Math.max(0, s.voteCount + delta),
-            totalScore: Math.max(0, s.totalScore + delta),
-          };
-        }),
-      };
+  const handleToggleStandings = () => {
+    setStandingsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        window.requestAnimationFrame(() => {
+          standingsSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "nearest",
+          });
+        });
+      }
+      return next;
     });
-
-    try {
-      const res = await fetch(`/api/awards/${encodeURIComponent(awardId)}/upvote`, {
-        method: currentlyUpvoted ? "DELETE" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actorId, entryId }),
-      });
-
-      const json = (await res.json()) as AwardResultsResponse & {
-        error?: string;
-        selfVoted?: boolean;
-        newlyCreated?: boolean;
-      };
-
-      if (!res.ok) {
-        if (prevData) setData(prevData);
-        addToast(
-          json.error || "Unable to update Table Salt vote.",
-          res.status === 409 ? "audit" : "error",
-          res.status === 409 ? "Podium Conflict" : "Vote Error"
-        );
-        return;
-      }
-
-      setData(json);
-      if (!currentlyUpvoted && json.selfVoted) {
-        addToast(COPY.selfVoteToast, "audit", "Self-Vote Alert");
-      } else if (!currentlyUpvoted && json.newlyCreated) {
-        addToast(
-          `Table Salt logged for ${entry.deckName || entry.commanderName}.`,
-          "info",
-          "Table Salt +1"
-        );
-      }
-      void refreshBootstrap();
-    } catch {
-      if (prevData) setData(prevData);
-      addToast(COPY.networkRetryError, "error");
-    } finally {
-      setUpvotingIds((prev) => ({ ...prev, [entryId]: false }));
-    }
   };
 
   if (notFound) {
     return (
-      <div className="bb-container" style={{ padding: "64px 20px", textAlign: "center" }}>
+      <div
+        className="bb-container"
+        style={{ padding: "64px 20px", textAlign: "center" }}
+      >
         <div
           className="bb-panel bb-panel--pink"
           style={{ padding: 32, maxWidth: 500, margin: "0 auto" }}
@@ -588,7 +825,7 @@ export function AwardStageClient({
             CATEGORY NOT FOUND
           </h1>
           <p style={{ color: "var(--bb-ink-soft)" }}>
-            No bracket matches this award ID.
+            No award matches this category ID.
           </p>
           <Link href="/" className="bb-btn-primary">
             Back to awards
@@ -598,190 +835,40 @@ export function AwardStageClient({
     );
   }
 
-  const draftFilled = filledCount(draft);
-  const hadSavedBallot = filledCount(savedBallot) > 0;
-  const sealCtaLabel = savingBallot
-    ? "SEALING..."
-    : withdrawingBallot
-      ? "UNSEALING..."
-      : draftFilled === 0 && hadSavedBallot
-        ? "CLEAR BALLOT"
-        : hadSavedBallot && isEditingSealed
-          ? "RE-SEAL BALLOT"
-          : hadSavedBallot && !isDirty
-            ? "BALLOT SEALED ✓"
-            : hadSavedBallot
-              ? `UPDATE BALLOT (${draftFilled}/3)`
-              : draftFilled === 3
-                ? "SEAL BALLOT →"
-                : `SEAL BALLOT (${draftFilled}/3)`;
-
-  const canSubmitBallot =
-    !savingBallot &&
-    !withdrawingBallot &&
-    (isDirty || (draftFilled > 0 && !hadSavedBallot)) &&
-    (draftFilled > 0 || hadSavedBallot);
-
-  const formattedIndex = data?.awardIndex
-    ? String(data.awardIndex).padStart(2, "0")
-    : "—";
-  const categoryAccent = getAwardAccent((data?.award.sortOrder ?? 1) - 1);
+  const totalAwards = data?.totalAwards ?? bootstrap?.awards.length ?? 11;
+  const votedCount = bootstrap?.viewerVotedAwardIds.length ?? 0;
 
   return (
-    <div className="award-stage-body">
-      {/* CATEGORY STAGE HEADER */}
-      <section className="bb-stage-banner-section">
-        <div className="bb-container">
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              marginBottom: 14,
-            }}
-          >
-            {data?.prevAwardId ? (
-              <Link
-                href={`/awards/${data.prevAwardId}`}
-                className="bb-btn-secondary"
-                style={{ padding: "6px 12px", fontSize: "0.68rem", whiteSpace: "nowrap" }}
-              >
-                ← PREV
-              </Link>
-            ) : (
-              <span />
-            )}
+    <div className="vote-stage-page">
+      {/* Mobile-only compact 52px sticky bar */}
+      <MobileAwardStickyBar
+        awardIndex={data?.awardIndex ?? 0}
+        awardTitle={data?.award.title ?? "Loading..."}
+        votedCount={votedCount}
+        totalAwards={totalAwards}
+        actor={actor}
+        onOpenProfilePicker={() => openProfilePicker()}
+      />
 
-            <span
-              className="bb-eyebrow tabular-nums"
-              style={{ color: categoryAccent.hex, textAlign: "center" }}
-            >
-              ROUND {formattedIndex} OF {data?.totalAwards ?? 11}
-            </span>
+      {/* Compact retro-arcade Award Banner */}
+      <AwardBanner
+        award={data?.award ?? null}
+        awardIndex={data?.awardIndex ?? 0}
+        totalAwards={totalAwards}
+        prevAwardId={data?.prevAwardId ?? null}
+        nextAwardId={data?.nextAwardId ?? null}
+        revealedCount={standings.length}
+        standingsOpen={standingsOpen}
+        onToggleStandings={handleToggleStandings}
+        onNominate={() => openNominateModal(() => void fetchResults(false))}
+      />
 
-            {data?.nextAwardId ? (
-              <Link
-                href={`/awards/${data.nextAwardId}`}
-                className="bb-btn-secondary"
-                style={{ padding: "6px 12px", fontSize: "0.68rem", whiteSpace: "nowrap" }}
-              >
-                NEXT →
-              </Link>
-            ) : (
-              <span />
-            )}
-          </div>
-
-          <AwardHeroBanner
-            sortOrder={data?.award.sortOrder ?? 1}
-            title={data?.award.title}
-            priority
-            variant="stage"
-            accentHex={categoryAccent.hex}
-          />
-
-          <div style={{ textAlign: "center", marginBottom: 20 }}>
-            <h1
-              className="font-display bb-title-shadow"
-              style={{
-                margin: "0 auto 8px",
-                fontSize: "var(--text-stage-h1)",
-                maxWidth: 880,
-                lineHeight: 1.08,
-              }}
-            >
-              {data?.award.title ?? "Loading bracket..."}
-            </h1>
-            <p
-              style={{
-                margin: "0 auto 14px",
-                maxWidth: 620,
-                fontSize: "var(--text-subtitle)",
-                color: "var(--bb-ink-soft)",
-              }}
-            >
-              {data?.award.citation ?? ""}
-            </p>
-
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 10,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => openNominateModal(() => void fetchResults(false))}
-                className="bb-btn-secondary"
-              >
-                + Nominate a deck
-              </button>
-
-              {top3.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setMobileLeadersOpen((v) => !v)}
-                  className="bb-btn-secondary mobile-leaders-toggle"
-                >
-                  {mobileLeadersOpen ? "Hide podium ▲" : "Show podium ▼"}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* TOP-3 LIVE PODIUM OR LOCKED STATE */}
-          {top3.length > 0 ? (
-            <div
-              className="desktop-podium-wrap"
-              data-collapsed={mobileLeadersOpen ? "false" : "true"}
-            >
-              <div className="podium-trio">
-                <PodiumColumn
-                  standing={top3[1]}
-                  place={2}
-                  onInspect={inspectEntry}
-                />
-                <PodiumColumn
-                  standing={top3[0]}
-                  place={1}
-                  onInspect={inspectEntry}
-                />
-                <PodiumColumn
-                  standing={top3[2]}
-                  place={3}
-                  onInspect={inspectEntry}
-                />
-              </div>
-              <div style={{ maxWidth: 600, margin: "12px auto 0" }}>
-                <SealedMoreNote
-                  sealedCount={sealedCount}
-                  revealThreshold={revealThreshold}
-                />
-              </div>
-            </div>
-          ) : (
-            !loading &&
-            allEntries.length > 0 && (
-              <SealedEnvelopeState
-                sealedCount={sealedCount}
-                revealThreshold={revealThreshold}
-                compact
-              />
-            )
-          )}
-        </div>
-      </section>
-
-      {/* LOWER SPLIT: NOMINEES + STICKY BALLOT SHEET */}
-      <div className="bb-container" style={{ paddingTop: 26 }}>
+      {/* Main Voting Split Stage */}
+      <div className="bb-container vote-stage-container">
         {loading && allEntries.length === 0 ? (
           <div className="bb-panel" style={{ padding: 36, textAlign: "center" }}>
             <span className="font-display" style={{ color: "var(--bb-cyan)" }}>
-              LOADING BRACKET...
+              LOADING NOMINEES...
             </span>
           </div>
         ) : allEntries.length === 0 ? (
@@ -791,7 +878,11 @@ export function AwardStageClient({
           >
             <h2
               className="font-display"
-              style={{ margin: "0 0 8px", fontSize: "1.3rem", color: "var(--bb-ink)" }}
+              style={{
+                margin: "0 0 8px",
+                fontSize: "1.3rem",
+                color: "var(--bb-ink)",
+              }}
             >
               NO NOMINEES YET
             </h2>
@@ -802,8 +893,8 @@ export function AwardStageClient({
                 color: "var(--bb-ink-soft)",
               }}
             >
-              No decks have been thrown into this bracket yet. Nominate the first menace
-              to kick off voting.
+              No decks have been nominated yet. Throw the first commander onto the
+              ballot to kick off voting.
             </p>
             <button
               type="button"
@@ -814,1418 +905,166 @@ export function AwardStageClient({
             </button>
           </div>
         ) : (
-          <div className="award-stage-split">
-            {/* LEFT: NOMINEES + LIVE STANDINGS */}
-            <div>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  marginBottom: 14,
-                }}
-              >
-                <div>
-                  <h2
-                    className="font-display"
-                    style={{ margin: 0, fontSize: "1.18rem", color: "var(--bb-ink)" }}
-                  >
-                    NOMINEES ({allEntries.length})
-                  </h2>
-                  <p style={{ margin: "2px 0 0", fontSize: "0.82rem", color: "var(--bb-ink-muted)" }}>
-                    Shuffled per player — pick your Top 3 (3/2/1 pts) and toss 🧂 Table Salt (+1 pt) at any other menace.
-                  </p>
+          <div className="vote-stage-split">
+            {/* LEFT: Nominee toolbar, 3-col card grid, hidden-results note & collapsible standings */}
+            <div className="vote-nominees-col">
+              <div className="vote-tools">
+                <div className="vote-tools-title">
+                  <span className="vote-tools-heading">NOMINEES</span>
+                  <span className="vote-tools-count tabular-nums">
+                    · {filteredEntries.length}{" "}
+                    {filteredEntries.length === 1 ? "deck" : "decks"}
+                  </span>
                 </div>
 
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <div className="vote-tools-controls">
                   <input
                     type="search"
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Filter deck or player..."
-                    className="bb-input"
-                    style={{ width: 172, padding: "7px 10px", fontSize: "0.84rem" }}
+                    placeholder="Deck or player"
+                    aria-label="Search nominees by deck or player"
+                    autoComplete="off"
+                    className="vote-search-input"
                   />
                   <select
-                    aria-label="Order nominees"
+                    aria-label="Sort nominees"
                     value={sortBy}
                     onChange={(e) =>
                       setSortBy(
                         e.target.value as "shuffled" | "name" | "owner" | "score"
                       )
                     }
-                    className="bb-select"
-                    style={{ width: 158, padding: "7px 10px", fontSize: "0.84rem" }}
+                    className="vote-sort-select"
                   >
-                    <option value="shuffled" style={{ backgroundColor: "#10192e" }}>
-                      Order: Shuffled
-                    </option>
+                    <option value="shuffled">Shuffled</option>
                     {standings.length > 0 && (
-                      <option value="score" style={{ backgroundColor: "#10192e" }}>
-                        Order: Revealed Rank
-                      </option>
+                      <option value="score">Revealed Rank</option>
                     )}
-                    <option value="name" style={{ backgroundColor: "#10192e" }}>
-                      Order: Deck Name
-                    </option>
-                    <option value="owner" style={{ backgroundColor: "#10192e" }}>
-                      Order: Pilot
-                    </option>
+                    <option value="name">Deck Name</option>
+                    <option value="owner">Pilot</option>
                   </select>
                 </div>
               </div>
 
-              <div className="nominees-grid">
-                {filteredEntries.map((entry) => {
-                  const revealed = revealedByEntryId.get(entry.id) ?? null;
-                  const draftRank = getDraftRank(entry.id);
-                  const savedRank = getSavedRank(entry.id);
-                  const viewerUpvoted = viewerUpvotedSet.has(entry.id);
-                  const isOwnDeck = Boolean(actorId && entry.owner.id === actorId);
-                  const upvoteLockedBySavedRank = savedRank !== null;
-                  const commentCount = getEntryCommentCount(entry);
-
-                  return (
-                    <article
-                      key={entry.id}
-                      className="nominee-card"
-                      data-selected={draftRank !== null ? "true" : "false"}
-                    >
-                      {/* DESKTOP CARD */}
-                      <div className="nominee-card-desktop">
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => inspectEntry(entry)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              inspectEntry(entry);
-                            }
-                          }}
-                          aria-label={`Inspect ${entry.deckName || entry.commanderName}`}
-                          style={{
-                            position: "relative",
-                            cursor: "pointer",
-                            borderBottom: "2px solid var(--bb-border)",
-                            backgroundColor: "var(--bb-surface-deep)",
-                          }}
-                        >
-                          <img
-                            src={entry.artCropUrl}
-                            alt={entry.commanderName}
-                            loading="lazy"
-                            style={{
-                              width: "100%",
-                              display: "block",
-                              aspectRatio: "1.53",
-                              objectFit: "cover",
-                              objectPosition: "center 22%",
-                            }}
-                          />
-                          <div
-                            style={{
-                              position: "absolute",
-                              top: 7,
-                              left: 7,
-                              right: 7,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 6,
-                              pointerEvents: "none",
-                            }}
-                          >
-                            {draftRank !== null ? (
-                              <span
-                                className="font-display"
-                                style={{
-                                  padding: "2px 8px",
-                                  borderRadius: 2,
-                                  backgroundColor: rankAccentHex(draftRank),
-                                  color: "var(--bb-ink-dark)",
-                                  border: "1px solid var(--bb-ink-dark)",
-                                  fontSize: "0.66rem",
-                                }}
-                              >
-                                YOUR {rankLabelText(draftRank).toUpperCase()}
-                              </span>
-                            ) : (
-                              <span />
-                            )}
-                            <ManaPipBadges colors={entry.colors} size={16} />
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            padding: "12px 13px 13px",
-                            display: "flex",
-                            flexDirection: "column",
-                            flex: 1,
-                            justifyContent: "space-between",
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 6,
-                                marginBottom: 6,
-                              }}
-                            >
-                              <span className="pilot-chip">
-                                <span
-                                  className="pilot-dot"
-                                  style={{ backgroundColor: entry.owner.color }}
-                                />
-                                {entry.owner.name}
-                                {isOwnDeck ? " (YOU)" : ""}
-                              </span>
-                              {revealed ? (
-                                <span
-                                  className="tabular-nums font-display"
-                                  style={{ fontSize: "0.74rem", color: "var(--bb-lime)" }}
-                                >
-                                  {revealed.totalScore} PTS
-                                </span>
-                              ) : (
-                                <span
-                                  className="badge-sealed-tally"
-                                  title={`Public tally unseals once this deck reaches ${revealThreshold} votes`}
-                                >
-                                  🔒 Sealed
-                                </span>
-                              )}
-                            </div>
-
-                            <h3
-                              className="font-display"
-                              style={{
-                                margin: "0 0 3px",
-                                fontSize: "0.96rem",
-                                color: "var(--bb-ink)",
-                                lineHeight: 1.18,
-                                cursor: "pointer",
-                              }}
-                              onClick={() => inspectEntry(entry)}
-                            >
-                              {entry.deckName || entry.commanderName}
-                            </h3>
-                            {entry.deckName && (
-                              <div
-                                style={{
-                                  fontSize: "0.74rem",
-                                  color: "var(--bb-cyan)",
-                                  fontWeight: 600,
-                                  marginBottom: 4,
-                                }}
-                              >
-                                {entry.commanderName}
-                              </div>
-                            )}
-
-                            {entry.tagline && (
-                              <p
-                                style={{
-                                  margin: "0 0 8px",
-                                  fontSize: "0.8rem",
-                                  color: "var(--bb-ink-soft)",
-                                  lineHeight: 1.35,
-                                }}
-                              >
-                                &ldquo;{entry.tagline}&rdquo;
-                              </p>
-                            )}
-
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 8,
-                              }}
-                            >
-                              {revealed ? (
-                                <div
-                                  className="tabular-nums"
-                                  style={{ fontSize: "0.72rem", color: "var(--bb-ink-muted)" }}
-                                >
-                                  1st:{revealed.rank1Count} 2nd:{revealed.rank2Count} 3rd:
-                                  {revealed.rank3Count} · 🧂{revealed.upvoteCount}
-                                </div>
-                              ) : (
-                                <div
-                                  style={{ fontSize: "0.72rem", color: "var(--bb-ink-muted)" }}
-                                >
-                                  {draftRank !== null
-                                    ? `Picked #${draftRank} • Unseals at ${revealThreshold} votes`
-                                    : viewerUpvoted
-                                      ? `🧂 Salt logged • Unseals at ${revealThreshold} votes`
-                                      : `Unseals at ${revealThreshold} votes`}
-                                </div>
-                              )}
-
-                              <button
-                                type="button"
-                                className="comment-count-pill tabular-nums"
-                                data-has-comments={commentCount > 0 ? "true" : "false"}
-                                onClick={() => inspectEntry(entry, { focusComments: true })}
-                                aria-label={
-                                  commentCount > 0
-                                    ? `View ${commentCount} Table Talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
-                                    : `Add Table Talk for ${entry.deckName || entry.commanderName}`
-                                }
-                              >
-                                <span aria-hidden="true">💬</span>
-                                {commentCount > 0 && <span>{commentCount}</span>}
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Action Bar: 1st / 2nd / 3rd + Table Salt */}
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              flexWrap: "wrap",
-                              gap: 6,
-                              paddingTop: 10,
-                              borderTop: "1px solid var(--bb-border-subtle)",
-                            }}
-                          >
-                            {([1, 2, 3] as const).map((rank) => (
-                              <button
-                                key={rank}
-                                type="button"
-                                className="rank-pill"
-                                data-active={draftRank === rank ? "true" : "false"}
-                                aria-pressed={draftRank === rank}
-                                onClick={() => assignRank(entry.id, rank)}
-                              >
-                                {rankLabelText(rank)}
-                              </button>
-                            ))}
-
-                            <button
-                              type="button"
-                              className="salt-btn tabular-nums"
-                              style={{ marginLeft: "auto" }}
-                              data-active={viewerUpvoted ? "true" : "false"}
-                              aria-pressed={viewerUpvoted}
-                              disabled={Boolean(upvotingIds[entry.id])}
-                              title={
-                                upvoteLockedBySavedRank
-                                  ? "Already in your saved Top 3"
-                                  : viewerUpvoted
-                                    ? "Remove your Table Salt vote"
-                                    : "Drop Table Salt (+1 pt)"
-                              }
-                              aria-label={`Table Salt ${entry.deckName || entry.commanderName}`}
-                              onClick={() => void handleToggleUpvote(entry)}
-                            >
-                              <span>🧂</span>
-                              <span>
-                                {revealed
-                                  ? `Salt ${revealed.upvoteCount}`
-                                  : viewerUpvoted
-                                    ? "Salted ✓"
-                                    : "Table Salt"}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* MOBILE HORIZONTAL CARD (390px) */}
-                      <div className="nominee-card-mobile">
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => inspectEntry(entry)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              inspectEntry(entry);
-                            }
-                          }}
-                          aria-label={`Inspect ${entry.deckName || entry.commanderName}`}
-                          style={{
-                            width: 82,
-                            flexShrink: 0,
-                            position: "relative",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <img
-                            src={entry.artCropUrl}
-                            alt={entry.commanderName}
-                            loading="lazy"
-                            style={{
-                              width: 82,
-                              height: 92,
-                              display: "block",
-                              objectFit: "cover",
-                              borderRadius: 2,
-                              border:
-                                draftRank !== null
-                                  ? `2px solid ${rankAccentHex(draftRank)}`
-                                  : "1px solid var(--bb-border)",
-                            }}
-                          />
-                          {draftRank !== null && (
-                            <span
-                              className="font-display"
-                              style={{
-                                position: "absolute",
-                                top: 3,
-                                left: 3,
-                                padding: "1px 5px",
-                                borderRadius: 2,
-                                backgroundColor: rankAccentHex(draftRank),
-                                color: "var(--bb-ink-dark)",
-                                fontSize: "0.56rem",
-                              }}
-                            >
-                              {rankLabelText(draftRank).toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "flex-start",
-                              justifyContent: "space-between",
-                              gap: 6,
-                              marginBottom: 4,
-                            }}
-                          >
-                            <h3
-                              className="font-display"
-                              style={{
-                                margin: 0,
-                                fontSize: "0.9rem",
-                                color: "var(--bb-ink)",
-                                lineHeight: 1.18,
-                                minWidth: 0,
-                                wordBreak: "break-word",
-                              }}
-                              onClick={() => inspectEntry(entry)}
-                            >
-                              {entry.deckName || entry.commanderName}
-                            </h3>
-                            <button
-                              type="button"
-                              className="comment-count-pill tabular-nums"
-                              data-has-comments={commentCount > 0 ? "true" : "false"}
-                              data-testid="card-comment-badge"
-                              onClick={() => inspectEntry(entry, { focusComments: true })}
-                              aria-label={
-                                commentCount > 0
-                                  ? `View ${commentCount} Table Talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
-                                  : `Add Table Talk for ${entry.deckName || entry.commanderName}`
-                              }
-                            >
-                              <span aria-hidden="true">💬</span>
-                              {commentCount > 0 && <span>{commentCount}</span>}
-                            </button>
-                          </div>
-
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 6,
-                              marginBottom: 8,
-                            }}
-                          >
-                            <span className="pilot-chip" style={{ fontSize: "0.66rem" }}>
-                              <span
-                                className="pilot-dot"
-                                style={{ backgroundColor: entry.owner.color }}
-                              />
-                              {entry.owner.name}
-                            </span>
-                            {revealed ? (
-                              <span
-                                className="tabular-nums font-display"
-                                style={{ fontSize: "0.72rem", color: "var(--bb-lime)" }}
-                              >
-                                {revealed.totalScore} PTS
-                              </span>
-                            ) : (
-                              <span className="badge-sealed-tally">🔒 Sealed</span>
-                            )}
-                          </div>
-
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 5,
-                              flexWrap: "wrap",
-                            }}
-                          >
-                            {([1, 2, 3] as const).map((rank) => (
-                              <button
-                                key={rank}
-                                type="button"
-                                className="rank-pill"
-                                data-active={draftRank === rank ? "true" : "false"}
-                                aria-pressed={draftRank === rank}
-                                onClick={() => assignRank(entry.id, rank)}
-                              >
-                                {rankLabelText(rank)}
-                              </button>
-                            ))}
-
-                            <button
-                              type="button"
-                              className="salt-btn tabular-nums"
-                              data-active={viewerUpvoted ? "true" : "false"}
-                              aria-pressed={viewerUpvoted}
-                              disabled={Boolean(upvotingIds[entry.id])}
-                              aria-label={`Table Salt ${entry.deckName || entry.commanderName}`}
-                              onClick={() => void handleToggleUpvote(entry)}
-                            >
-                              <span>🧂</span>
-                              <span>
-                                {revealed
-                                  ? revealed.upvoteCount
-                                  : viewerUpvoted
-                                    ? "✓"
-                                    : "Salt"}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {/* LIVE CATEGORY STANDINGS */}
-              <div style={{ marginTop: 34 }}>
-                <DecoDivider label="LIVE CATEGORY STANDINGS" />
-                {standings.length === 0 ? (
-                  <SealedEnvelopeState
-                    sealedCount={sealedCount}
-                    revealThreshold={revealThreshold}
-                  />
+              <div className="vote-grid" data-testid="nominees-grid">
+                {filteredEntries.length === 0 ? (
+                  <div className="vote-grid-empty">
+                    No match for &ldquo;{searchText.trim()}&rdquo;. Try a player or
+                    commander name.
+                  </div>
                 ) : (
-                  <div className="bb-panel bb-panel--cyan" style={{ padding: "16px 16px 12px" }}>
-                    <div className="standings-table-wrap">
-                      <table className="standings-table">
-                        <thead>
-                          <tr>
-                            <th>Rank</th>
-                            <th>Deck &amp; Pilot</th>
-                            <th>Podium (1/2/3)</th>
-                            <th>Table Salt</th>
-                            <th>Score</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {standings.map((s, idx) => {
-                            const pct = Math.round((s.totalScore / maxScore) * 100);
-                            const barTone =
-                              idx === 0 ? "lime" : idx === 1 ? "cyan" : "pink";
-                            return (
-                              <tr key={s.entry.id}>
-                                <td
-                                  className="font-display tabular-nums"
-                                  style={{
-                                    color:
-                                      idx === 0
-                                        ? "var(--bb-lime)"
-                                        : idx === 1
-                                          ? "var(--bb-cyan)"
-                                          : idx === 2
-                                            ? "var(--bb-pink)"
-                                            : "var(--bb-ink-soft)",
-                                  }}
-                                >
-                                  #{idx + 1}
-                                </td>
-                                <td>
-                                  <button
-                                    type="button"
-                                    onClick={() => inspectEntry(s.entry)}
-                                    style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: 10,
-                                      background: "transparent",
-                                      border: "none",
-                                      padding: 0,
-                                      textAlign: "left",
-                                    }}
-                                  >
-                                    <img
-                                      src={s.entry.artCropUrl}
-                                      alt=""
-                                      style={{
-                                        width: 34,
-                                        height: 34,
-                                        borderRadius: 2,
-                                        objectFit: "cover",
-                                        border: "1px solid var(--bb-border)",
-                                        flexShrink: 0,
-                                      }}
-                                    />
-                                    <div>
-                                      <div
-                                        style={{
-                                          fontWeight: 700,
-                                          color: "var(--bb-ink)",
-                                          fontSize: "0.9rem",
-                                        }}
-                                      >
-                                        {s.entry.deckName || s.entry.commanderName}
-                                      </div>
-                                      <div
-                                        style={{
-                                          fontSize: "0.75rem",
-                                          color: "var(--bb-ink-muted)",
-                                        }}
-                                      >
-                                        Pilot: {s.owner.name}
-                                      </div>
-                                    </div>
-                                  </button>
-                                </td>
-                                <td
-                                  className="tabular-nums"
-                                  style={{ fontSize: "0.84rem", color: "var(--bb-ink-soft)" }}
-                                >
-                                  {s.podiumPoints} pts{" "}
-                                  <span style={{ color: "var(--bb-ink-muted)", fontSize: "0.74rem" }}>
-                                    ({s.rank1Count}/{s.rank2Count}/{s.rank3Count})
-                                  </span>
-                                </td>
-                                <td
-                                  className="tabular-nums"
-                                  style={{ color: "var(--bb-pink)", fontWeight: 700 }}
-                                >
-                                  🧂 {s.upvoteCount}
-                                </td>
-                                <td>
-                                  <div
-                                    style={{
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: 10,
-                                    }}
-                                  >
-                                    <div style={{ flex: 1, minWidth: 92 }}>
-                                      <SteppedMeter
-                                        pct={s.totalScore > 0 ? Math.max(10, pct) : 0}
-                                        segments={10}
-                                        tone={barTone}
-                                        compact
-                                      />
-                                    </div>
-                                    <span
-                                      className="font-display tabular-nums"
-                                      style={{
-                                        color: "var(--bb-lime)",
-                                        minWidth: 58,
-                                        textAlign: "right",
-                                        fontSize: "0.82rem",
-                                      }}
-                                    >
-                                      {s.totalScore} PTS
-                                    </span>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                    <SealedMoreNote
-                      sealedCount={sealedCount}
-                      revealThreshold={revealThreshold}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* RIGHT COLUMN: STICKY DESKTOP BALLOT SHEET (ICE-WHITE PAPER CALLOUT) */}
-            <aside
-              className="desktop-ballot-col"
-              aria-label="Your Ballot Sheet"
-              style={{ position: "sticky", top: 76 }}
-            >
-              <div
-                ref={unsealDesktopWrapRef}
-                className="bb-panel bb-panel--paper"
-                data-editing-sealed={isEditingSealed ? "true" : "false"}
-                style={{ padding: "20px 18px 18px" }}
-              >
-                <div style={{ textAlign: "center", marginBottom: 14 }}>
-                  <h2
-                    className="font-display"
-                    style={{ margin: 0, fontSize: "1.2rem", color: "var(--bb-ink-dark)" }}
-                  >
-                    YOUR TOP 3
-                  </h2>
-                  <div
-                    style={{
-                      fontSize: "0.82rem",
-                      color: "#334c70",
-                      fontWeight: 600,
-                      marginTop: 3,
-                    }}
-                  >
-                    Ranked Choice · 3 / 2 / 1 pts
-                  </div>
-                  {actor ? (
-                    <div
-                      style={{
-                        marginTop: 6,
-                        fontSize: "0.78rem",
-                        color: "#334c70",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Voting as{" "}
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 5,
-                          padding: "1px 7px",
-                          borderRadius: 2,
-                          backgroundColor: "var(--bb-ink-dark)",
-                          color: "var(--bb-ink)",
-                        }}
-                      >
-                        <span
-                          className="pilot-dot"
-                          style={{ backgroundColor: actor.color }}
-                        />
-                        {actor.name}
-                      </span>
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        marginTop: 6,
-                        fontSize: "0.76rem",
-                        color: "#435d82",
-                        fontWeight: 500,
-                      }}
-                    >
-                      Guest mode — pick your Top 3, then sign in to lock it in.
-                    </div>
-                  )}
-
-                  {hadSavedBallot && (
-                    <div className="ballot-summary-status-row">
-                      {isEditingSealed ? (
-                        <>
-                          <span className="badge-unsealed-edit">
-                            🔓 UNSEALED · DRAFT
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleCancelEditSealed}
-                            style={{
-                              background: "transparent",
-                              border: "none",
-                              color: "var(--bb-ink-dark)",
-                              fontSize: "0.76rem",
-                              fontWeight: 700,
-                              textDecoration: "underline",
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <span className="badge-sealed">✓ SEALED</span>
-                          <button
-                            type="button"
-                            onClick={handleToggleUnsealConfirm}
-                            aria-expanded={unsealConfirmOpen}
-                            aria-haspopup="dialog"
-                            className="ballot-summary-unseal-link"
-                            data-testid="summary-unseal-btn"
-                          >
-                            🔓 Unseal
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* 3 Podium Slots */}
-                <div
-                  aria-live="polite"
-                  style={{ display: "flex", flexDirection: "column", gap: 9, marginBottom: 14 }}
-                >
-                  {(["1", "2", "3"] as const).map((slotKey) => {
-                    const rankNum = Number(slotKey) as 1 | 2 | 3;
-                    const pts = rankNum === 1 ? "+3 PTS" : rankNum === 2 ? "+2 PTS" : "+1 PT";
-                    const label = `${rankLabelText(rankNum).toUpperCase()} PLACE`;
-                    const selectedId = draft[slotKey];
-                    const item = selectedId ? entryById.get(selectedId) : null;
-                    const accentHex = rankAccentHex(rankNum);
+                  filteredEntries.map((entry) => {
+                    const draftRank = getEntryRank(draft, entry.id);
+                    const isSalted = effectiveSaltedSet.has(entry.id);
+                    const isOwnDeck = Boolean(
+                      actorId && entry.owner.id === actorId
+                    );
+                    const revealed = revealedByEntryId.get(entry.id) ?? null;
+                    const commentCount = getEntryCommentCount(entry);
 
                     return (
-                      <div
-                        key={slotKey}
-                        draggable={Boolean(item)}
-                        onDragStart={() => setDragRank(slotKey)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => {
-                          if (dragRank) {
-                            swapSlots(dragRank, slotKey);
-                            setDragRank(null);
-                          }
-                        }}
-                        style={{
-                          padding: "9px 11px",
-                          borderRadius: 2,
-                          border: item
-                            ? "2px solid var(--bb-ink-dark)"
-                            : "2px dashed #8da6c9",
-                          borderLeft: item ? `5px solid ${accentHex}` : "2px dashed #8da6c9",
-                          backgroundColor: item ? "var(--bb-ink-dark)" : "#e3ecf9",
-                          color: item ? "var(--bb-ink)" : "#435d82",
-                          cursor: item ? "grab" : "default",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            marginBottom: item ? 6 : 2,
-                          }}
-                        >
-                          <span
-                            className="font-display"
-                            style={{
-                              fontSize: "0.66rem",
-                              color: item ? accentHex : "#334c70",
-                            }}
-                          >
-                            {label} ({pts})
-                          </span>
-                          {item && (
-                            <div style={{ display: "flex", gap: 4 }}>
-                              {rankNum > 1 && (
-                                <button
-                                  type="button"
-                                  aria-label={`Move ${label} up`}
-                                  onClick={() =>
-                                    swapSlots(slotKey, String(rankNum - 1) as "1" | "2" | "3")
-                                  }
-                                  style={{
-                                    background: "transparent",
-                                    border: "none",
-                                    color: "var(--bb-cyan)",
-                                    fontSize: "0.8rem",
-                                    fontWeight: 700,
-                                    padding: "0 4px",
-                                  }}
-                                >
-                                  ↑
-                                </button>
-                              )}
-                              {rankNum < 3 && (
-                                <button
-                                  type="button"
-                                  aria-label={`Move ${label} down`}
-                                  onClick={() =>
-                                    swapSlots(slotKey, String(rankNum + 1) as "1" | "2" | "3")
-                                  }
-                                  style={{
-                                    background: "transparent",
-                                    border: "none",
-                                    color: "var(--bb-cyan)",
-                                    fontSize: "0.8rem",
-                                    fontWeight: 700,
-                                    padding: "0 4px",
-                                  }}
-                                >
-                                  ↓
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                aria-label={`Remove ${label} nominee`}
-                                onClick={() => removeSlot(slotKey)}
-                                style={{
-                                  background: "transparent",
-                                  border: "none",
-                                  color: "var(--bb-pink)",
-                                  fontSize: "0.95rem",
-                                  fontWeight: 800,
-                                  lineHeight: 1,
-                                  padding: "0 4px",
-                                }}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        {item ? (
-                          <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                            <img
-                              src={item.artCropUrl}
-                              alt=""
-                              style={{
-                                width: 34,
-                                height: 34,
-                                borderRadius: 2,
-                                objectFit: "cover",
-                                border: `1px solid ${accentHex}`,
-                                flexShrink: 0,
-                              }}
-                            />
-                            <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontWeight: 700,
-                                  fontSize: "0.84rem",
-                                  color: "var(--bb-ink)",
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }}
-                              >
-                                {item.deckName || item.commanderName}
-                              </div>
-                              <div style={{ fontSize: "0.72rem", color: "var(--bb-ink-muted)" }}>
-                                Pilot: {item.owner.name}
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div style={{ fontSize: "0.78rem", color: "#526d93" }}>
-                            Pick your {rankLabelText(rankNum)} choice...
-                          </div>
-                        )}
-                      </div>
+                      <NomineeCard
+                        key={entry.id}
+                        entry={entry}
+                        draftRank={draftRank}
+                        isSalted={isSalted}
+                        isOwnDeck={isOwnDeck}
+                        revealed={revealed}
+                        commentCount={commentCount}
+                        locked={isLockedSavedView}
+                        saltBusy={Boolean(upvotingIds[entry.id])}
+                        onTogglePick={handleTogglePick}
+                        onToggleSalt={(item) =>
+                          void handleSaltChange(item.id, "toggle")
+                        }
+                        onInspect={(item) => inspectEntry(item)}
+                        onOpenComments={(item) =>
+                          inspectEntry(item, { focusComments: true })
+                        }
+                      />
                     );
-                  })}
-                </div>
+                  })
+                )}
+              </div>
 
-                {unsealConfirmOpen && hadSavedBallot && (
-                  <UnsealBallotPopover
-                    variant="desktop"
-                    includeUpvotes={includeUpvotesOnWithdraw}
-                    viewerUpvoteCount={viewerUpvotedSet.size}
-                    withdrawing={withdrawingBallot}
-                    onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
-                    onEditAndReseal={handleEnterEditSealed}
-                    onWithdraw={() => void handleWithdrawBallot()}
-                    onClose={() => setUnsealConfirmOpen(false)}
+              {/* Hidden-results note shown once below the nominee grid */}
+              <div className="vote-hidden-note" data-testid="hidden-results-note">
+                <span>
+                  Scores stay hidden until a deck gets votes from{" "}
+                  {revealThreshold} players.
+                </span>
+                {standings.length === 0 && sealedCount > 0 && (
+                  <span className="vote-hidden-note-meta tabular-nums">
+                    {sealedCount} {sealedCount === 1 ? "deck" : "decks"} building
+                    momentum.
+                  </span>
+                )}
+                {standings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleStandings}
+                    aria-expanded={standingsOpen}
+                    className="vote-standings-inline-toggle"
+                    data-testid="toggle-standings-btn"
+                  >
+                    {standingsOpen
+                      ? "Hide revealed standings ▴"
+                      : `View revealed standings (${standings.length}) ▾`}
+                  </button>
+                )}
+              </div>
+
+              <div ref={standingsSectionRef}>
+                {standingsOpen && standings.length > 0 && (
+                  <RevealedStandingsPanel
+                    standings={standings}
+                    sealedCount={sealedCount}
+                    revealThreshold={revealThreshold}
+                    onInspect={(item) => inspectEntry(item)}
                   />
                 )}
-
-                {hadSavedBallot ? (
-                  <div className="ballot-cta-row">
-                    <button
-                      type="button"
-                      onClick={(e) => void handleSaveBallot(e)}
-                      disabled={!canSubmitBallot}
-                      className="bb-btn-primary ballot-cta-primary"
-                      data-testid="desktop-seal-cta"
-                    >
-                      {sealCtaLabel}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleToggleUnsealConfirm}
-                      disabled={savingBallot || withdrawingBallot}
-                      aria-expanded={unsealConfirmOpen}
-                      aria-haspopup="dialog"
-                      className="btn-unseal-arcade"
-                      data-active={unsealConfirmOpen ? "true" : "false"}
-                      data-testid="desktop-unseal-btn"
-                    >
-                      🔓 Unseal
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => void handleSaveBallot(e)}
-                    disabled={!canSubmitBallot}
-                    className="bb-btn-primary"
-                    style={{ width: "100%" }}
-                    data-testid="desktop-seal-cta"
-                  >
-                    {sealCtaLabel}
-                  </button>
-                )}
-
-                {isEditingSealed && !isDirty && (
-                  <p style={{ margin: "8px 0 0", fontSize: "0.76rem", color: "#1e3a5f", textAlign: "center" }}>
-                    Unlocked — change any slot above to re-seal, or{" "}
-                    <button
-                      type="button"
-                      onClick={handleCancelEditSealed}
-                      style={{
-                        background: "transparent",
-                        border: "none",
-                        padding: 0,
-                        color: "var(--bb-pink-shadow)",
-                        fontWeight: 700,
-                        textDecoration: "underline",
-                      }}
-                    >
-                      cancel
-                    </button>
-                    .
-                  </p>
-                )}
-
-                {isDirty && (
-                  <button
-                    type="button"
-                    onClick={handleCancelEditSealed}
-                    style={{
-                      width: "100%",
-                      marginTop: 8,
-                      background: "transparent",
-                      border: "none",
-                      color: "#334c70",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      textDecoration: "underline",
-                      padding: 4,
-                    }}
-                  >
-                    {isEditingSealed ? "Cancel editing & keep sealed ballot" : "Discard changes"}
-                  </button>
-                )}
-
-                <p
-                  style={{
-                    margin: "12px 0 0",
-                    fontSize: "0.72rem",
-                    color: "#435d82",
-                    textAlign: "center",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  Drag slots to reorder. Partial ballots (1–2 picks) count. Edit anytime!
-                </p>
               </div>
-            </aside>
-          </div>
-        )}
-      </div>
+            </div>
 
-      {/* MOBILE STICKY BOTTOM TOP-3 DOCK (390px) */}
-      {allEntries.length > 0 && (
-        <div
-          ref={unsealMobileWrapRef}
-          className="mobile-ballot-dock"
-          data-editing-sealed={isEditingSealed ? "true" : "false"}
-          aria-label="Sticky Top-3 Ballot Dock"
-        >
-          {unsealConfirmOpen && hadSavedBallot && (
-            <UnsealBallotPopover
-              variant="mobile"
-              includeUpvotes={includeUpvotesOnWithdraw}
-              viewerUpvoteCount={viewerUpvotedSet.size}
-              withdrawing={withdrawingBallot}
+            {/* RIGHT (Desktop sticky) / BOTTOM SHEET (Mobile): Paper Ballot */}
+            <PaperBallot
+              draft={draft}
+              entries={allEntries}
+              entryById={entryById}
+              actor={actor}
+              effectiveSaltedIds={effectiveSaltedIds}
+              queuedSaltIds={queuedSaltAdds}
+              hadSavedBallot={hadSavedBallot}
+              isLockedSavedView={isLockedSavedView}
+              isEditingSealed={isEditingSealed}
+              isDirty={isDirty}
+              savingBallot={savingBallot}
+              withdrawingBallot={withdrawingBallot}
+              saltBusy={anySaltBusy}
+              ballotFeedback={ballotFeedback}
+              ballotError={ballotError}
+              unsealConfirmOpen={unsealConfirmOpen}
+              includeUpvotesOnWithdraw={includeUpvotesOnWithdraw}
+              mobileExpanded={mobileBallotOpen}
+              onSetMobileExpanded={setMobileBallotOpen}
+              onMoveSlot={handleMoveSlot}
+              onRemoveSlot={handleRemoveSlot}
+              onSwapSlots={handleSwapSlots}
+              onSelectSaltDropdown={(id) =>
+                void handleSaltChange(id, "dropdown")
+              }
+              onRemoveSaltChip={(id) => void handleSaltChange(id, "toggle")}
+              onPrimaryAction={(e) => void handleSaveBallot(e)}
+              onCancelEdit={handleCancelEdit}
+              onToggleUnsealConfirm={handleToggleUnsealConfirm}
               onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
-              onEditAndReseal={handleEnterEditSealed}
-              onWithdraw={() => void handleWithdrawBallot()}
-              onClose={() => setUnsealConfirmOpen(false)}
+              onEnterEditSealed={handleEnterEditSealed}
+              onWithdrawBallot={() => void handleWithdrawBallot()}
+              onCloseUnseal={() => setUnsealConfirmOpen(false)}
+              onOpenProfilePicker={() => openProfilePicker()}
+              containerRef={ballotContainerRef}
             />
-          )}
-
-          {hadSavedBallot && isEditingSealed && (
-            <div className="mobile-dock-edit-bar">
-              <span>🔓 Unsealed — edit picks &amp; re-seal</span>
-              <button
-                type="button"
-                onClick={handleCancelEditSealed}
-                className="ballot-summary-link-btn"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-              gap: 6,
-              marginBottom: 8,
-            }}
-          >
-            {(["1", "2", "3"] as const).map((slotKey) => {
-              const rankNum = Number(slotKey) as 1 | 2 | 3;
-              const rankLabel = rankLabelText(rankNum).toUpperCase();
-              const item = draft[slotKey] ? entryById.get(draft[slotKey]!) : null;
-              const accentHex = rankAccentHex(rankNum);
-
-              return (
-                <button
-                  key={slotKey}
-                  type="button"
-                  onClick={() => {
-                    if (item) removeSlot(slotKey);
-                  }}
-                  aria-label={
-                    item
-                      ? `Remove ${item.commanderName} from ${rankLabel} place`
-                      : `${rankLabel} place slot — empty`
-                  }
-                  title={item ? `Tap to remove ${item.commanderName}` : undefined}
-                  className="mobile-dock-slot"
-                  data-filled={item ? "true" : "false"}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: item ? "flex-start" : "space-between",
-                    gap: 5,
-                    width: "100%",
-                    minWidth: 0,
-                    padding: item ? "4px 6px" : "6px 8px",
-                    minHeight: 48,
-                    borderRadius: 2,
-                    overflow: "hidden",
-                    textAlign: "left",
-                    backgroundColor: item ? "var(--bb-surface-deep)" : "var(--bb-bg)",
-                    border: item
-                      ? `1px solid ${accentHex}`
-                      : "1px dashed var(--bb-border)",
-                  }}
-                >
-                  {item ? (
-                    <>
-                      <img
-                        src={item.artCropUrl}
-                        alt={item.commanderName}
-                        style={{
-                          width: 26,
-                          height: 34,
-                          borderRadius: 2,
-                          objectFit: "cover",
-                          border: `1px solid ${accentHex}`,
-                          flexShrink: 0,
-                        }}
-                      />
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          justifyContent: "center",
-                          gap: 2,
-                          minWidth: 0,
-                          flex: 1,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 4,
-                            minWidth: 0,
-                          }}
-                        >
-                          <span
-                            className="font-display"
-                            style={{
-                              fontSize: "0.6rem",
-                              lineHeight: 1.1,
-                              whiteSpace: "nowrap",
-                              color: accentHex,
-                            }}
-                          >
-                            {rankLabel}
-                          </span>
-                          <span aria-hidden="true" className="mobile-dock-remove">
-                            ×
-                          </span>
-                        </div>
-                        <span className="mobile-dock-commander">
-                          {item.commanderName}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <span
-                        className="font-display"
-                        style={{
-                          fontSize: "0.68rem",
-                          whiteSpace: "nowrap",
-                          color: accentHex,
-                        }}
-                      >
-                        {rankLabel}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "0.64rem",
-                          color: "var(--bb-ink-muted)",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        + ADD
-                      </span>
-                    </>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {hadSavedBallot ? (
-            <div className="ballot-cta-row">
-              <button
-                type="button"
-                onClick={(e) => void handleSaveBallot(e)}
-                disabled={!canSubmitBallot}
-                className="bb-btn-primary ballot-cta-primary"
-                style={{ minHeight: 44 }}
-                data-testid="mobile-seal-cta"
-              >
-                {sealCtaLabel}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleUnsealConfirm}
-                disabled={savingBallot || withdrawingBallot}
-                aria-expanded={unsealConfirmOpen}
-                aria-haspopup="dialog"
-                className="btn-unseal-arcade"
-                data-active={unsealConfirmOpen ? "true" : "false"}
-                style={{ minHeight: 44 }}
-                data-testid="mobile-unseal-btn"
-              >
-                🔓 Unseal
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={(e) => void handleSaveBallot(e)}
-              disabled={!canSubmitBallot}
-              className="bb-btn-primary"
-              style={{ width: "100%", minHeight: 44 }}
-              data-testid="mobile-seal-cta"
-            >
-              {sealCtaLabel}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function UnsealBallotPopover({
-  variant,
-  includeUpvotes,
-  viewerUpvoteCount,
-  withdrawing,
-  onToggleIncludeUpvotes,
-  onEditAndReseal,
-  onWithdraw,
-  onClose,
-}: {
-  variant: "desktop" | "mobile";
-  includeUpvotes: boolean;
-  viewerUpvoteCount: number;
-  withdrawing: boolean;
-  onToggleIncludeUpvotes: (checked: boolean) => void;
-  onEditAndReseal: () => void;
-  onWithdraw: () => void;
-  onClose: () => void;
-}) {
-  const titleId = `unseal-dialog-title-${variant}`;
-  return (
-    <div
-      role="dialog"
-      aria-modal="false"
-      aria-labelledby={titleId}
-      className={`unseal-confirm-popover unseal-confirm-popover--${variant}`}
-      data-testid="unseal-confirm-popover"
-    >
-      <div className="unseal-popover-header">
-        <span id={titleId} className="font-display unseal-popover-title">
-          🔓 UNSEAL BALLOT?
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={withdrawing}
-          aria-label="Close unseal options"
-          className="unseal-popover-close"
-        >
-          ×
-        </button>
-      </div>
-
-      <p className="unseal-popover-copy">
-        Unlock your Top 3 to edit and re-seal, or withdraw your ballot from this
-        category completely.
-      </p>
-
-      <div className="unseal-popover-actions">
-        <button
-          type="button"
-          onClick={onEditAndReseal}
-          disabled={withdrawing}
-          className="unseal-popover-edit-btn"
-          data-testid="unseal-edit-btn"
-        >
-          ✎ Edit &amp; re-seal
-        </button>
-
-        <label className="unseal-salt-toggle">
-          <input
-            type="checkbox"
-            checked={includeUpvotes}
-            disabled={withdrawing}
-            onChange={(e) => onToggleIncludeUpvotes(e.target.checked)}
-            className="unseal-salt-checkbox"
-            data-testid="unseal-include-upvotes-toggle"
-          />
-          <span className="unseal-salt-label">
-            Also remove my Table Salt upvotes in this category
-            {viewerUpvoteCount > 0 ? (
-              <span className="unseal-salt-count tabular-nums">
-                🧂 {viewerUpvoteCount}
-              </span>
-            ) : null}
-          </span>
-        </label>
-
-        <button
-          type="button"
-          onClick={onWithdraw}
-          disabled={withdrawing}
-          className="unseal-popover-withdraw-btn"
-          data-testid="unseal-withdraw-btn"
-        >
-          {withdrawing ? "WITHDRAWING..." : "🔓 Withdraw ballot"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function PodiumColumn({
-  standing,
-  place,
-  onInspect,
-}: {
-  standing?: AwardStandingDTO;
-  place: 1 | 2 | 3;
-  onInspect: (entry: AwardStandingDTO["entry"]) => void;
-}) {
-  const height = place === 1 ? 104 : place === 2 ? 86 : 74;
-  const cardWidth = place === 1 ? 156 : 128;
-  const blockClass =
-    place === 1
-      ? "podium-block"
-      : place === 2
-        ? "podium-block podium-block--silver"
-        : "podium-block podium-block--bronze";
-  const label = place === 1 ? "1ST" : place === 2 ? "2ND" : "3RD";
-
-  return (
-    <div
-      className={`podium-slot-${place}`}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-      }}
-    >
-      {standing ? (
-        <div style={{ marginBottom: 10 }}>
-          <CommanderCard3D
-            commanderName={standing.entry.commanderName}
-            deckName={standing.entry.deckName}
-            artCropUrl={standing.entry.artCropUrl}
-            colors={standing.entry.colors}
-            setCode={standing.entry.setCode}
-            podiumRank={place}
-            portrait
-            width={cardWidth}
-            onClick={() => onInspect(standing.entry)}
-          />
-        </div>
-      ) : (
-        <div
-          style={{
-            width: cardWidth,
-            aspectRatio: "63 / 84",
-            marginBottom: 10,
-            borderRadius: 2,
-            border: "1px dashed var(--bb-border)",
-            backgroundColor: "var(--bb-surface)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "var(--bb-ink-muted)",
-            fontSize: "0.75rem",
-            textAlign: "center",
-            padding: 8,
-          }}
-        >
-          Locked Slot
-        </div>
-      )}
-
-      <div className={blockClass} style={{ width: "100%", minHeight: height }}>
-        <div className="podium-rank-tag">{label}</div>
-        {standing && (
-          <div className="podium-nameplate">
-            <div
-              style={{
-                fontSize: "0.78rem",
-                fontWeight: 700,
-                color: "var(--bb-ink)",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {standing.entry.deckName || standing.entry.commanderName}
-            </div>
-            <div
-              className="tabular-nums"
-              style={{
-                fontSize: "0.7rem",
-                color: "var(--bb-lime)",
-                fontWeight: 700,
-                marginTop: 2,
-              }}
-            >
-              {standing.totalScore} PTS · 🧂 {standing.upvoteCount}
-            </div>
           </div>
         )}
       </div>
