@@ -1,5 +1,9 @@
 {
   "projectId": "8f78baf0-e869-43f0-8b71-884c676bab89",
   "environmentId": "a6a3c4e1-3cb0-4fdc-bad8-4e5afedd8112",
-  "postgresServiceId": "f151a919-33a2-4b30-8b2d-d1e6fb94019d"
+  "postgresServiceId": "f151a919-33a2-4b30-8b2d-d1e6fb94019d",
+  "appServiceId": "76131b26-c18b-47db-ac2c-96c78e0b66ed",
+  "publicDomain": "app-production-a0e931f7.up.railway.app",
+  "customDomainId": "1be892a8-aa5b-4006-87fe-9d66832f7d86",
+  "customDomain": "mtgvote2026.crimsondesign.pro"
 }

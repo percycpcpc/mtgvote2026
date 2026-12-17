@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+
   /* === Stage & Velvet Surfaces === */
   --bg-obsidian: #14090b;
   --bg-velvet-deep: #26090e;
@@ -70,6 +72,52 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+}
+
+/* =========================================================
+   THEMED DARK & GOLD SCROLLBARS
+   ========================================================= */
+/* Standard scrollbar styling for non-WebKit engines (e.g. Firefox).
+   Scoped via @supports so Chromium 121+ retains the custom ::-webkit-scrollbar
+   rules below instead of overriding them with standard scrollbar rendering. */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--gold-antique) var(--bg-obsidian);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html::-webkit-scrollbar,
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track {
+  background: var(--bg-obsidian);
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--gold-antique);
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--gold-primary);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 a {
