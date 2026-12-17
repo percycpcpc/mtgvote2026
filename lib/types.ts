@@ -29,6 +29,39 @@ export interface EntryDTO {
   createdAt: string;
   owner: MemberDTO;
   submittedBy: MemberDTO;
+  commentCount: number;
+}
+
+export type DeckCommentKind = "comment" | "funny" | "memorable";
+
+export interface DeckCommentDTO {
+  id: string;
+  entryId: string;
+  kind: DeckCommentKind;
+  isAnonymous: boolean;
+  content: string;
+  createdAt: string;
+  author: {
+    name: string;
+    color: string;
+  } | null;
+  realAuthor?: {
+    id: string;
+    name: string;
+  } | null;
+}
+
+export interface AdminDeckCommentDTO extends DeckCommentDTO {
+  realAuthor: {
+    id: string;
+    name: string;
+  } | null;
+  entry: {
+    id: string;
+    commanderName: string;
+    deckName: string;
+    ownerName: string;
+  };
 }
 
 export interface BallotRanks {
@@ -82,7 +115,16 @@ export interface VoteEventDTO {
   memberColor: string;
   awardTitle: string;
   commanderName: string;
-  action: "rank_1" | "rank_2" | "rank_3" | "unrank" | "upvote" | "remove_upvote" | string;
+  action:
+    | "rank_1"
+    | "rank_2"
+    | "rank_3"
+    | "unrank"
+    | "unseal"
+    | "withdraw"
+    | "upvote"
+    | "remove_upvote"
+    | string;
   createdAt: string;
 }
 
@@ -143,6 +185,7 @@ export interface CeremonyAwardBoard {
   sealedCount: number;
   voterCount: number;
   totalPoints: number;
+  viewerVoted?: boolean;
 }
 
 export interface CeremonyResponse {

@@ -31,7 +31,13 @@ function rankMedal(rank: 1 | 2 | 3): string {
   return rank === 1 ? "🥇" : rank === 2 ? "🥈" : "🥉";
 }
 
-export function AwardStageClient({ awardId }: { awardId: string }) {
+export function AwardStageClient({
+  awardId,
+  initialUnseal = false,
+}: {
+  awardId: string;
+  initialUnseal?: boolean;
+}) {
   const {
     actorId,
     actor,
@@ -39,6 +45,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
     openProfilePicker,
     openNominateModal,
     inspectEntry,
+    getEntryCommentCount,
     refreshBootstrap,
   } = useGala();
 
@@ -49,6 +56,10 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   const [draft, setDraft] = useState<BallotRanks>(EMPTY_BALLOT);
   const [savedBallot, setSavedBallot] = useState<BallotRanks>(EMPTY_BALLOT);
   const [savingBallot, setSavingBallot] = useState(false);
+  const [withdrawingBallot, setWithdrawingBallot] = useState(false);
+  const [isEditingSealed, setIsEditingSealed] = useState(false);
+  const [unsealConfirmOpen, setUnsealConfirmOpen] = useState(false);
+  const [includeUpvotesOnWithdraw, setIncludeUpvotesOnWithdraw] = useState(false);
   const [upvotingIds, setUpvotingIds] = useState<Record<string, boolean>>({});
   const [poppingHeartId, setPoppingHeartId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"shuffled" | "name" | "owner" | "score">("shuffled");
@@ -61,6 +72,9 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   const prevAwardIdRef = useRef<string | null>(null);
   const prevActorIdRef = useRef<string | null>(null);
   const fetchSeqRef = useRef(0);
+  const consumedInitialUnsealRef = useRef(false);
+  const unsealDesktopWrapRef = useRef<HTMLDivElement>(null);
+  const unsealMobileWrapRef = useRef<HTMLDivElement>(null);
 
   const isDirty = !sameBallot(draft, savedBallot);
   isDirtyRef.current = isDirty;
@@ -109,9 +123,18 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       setNotFound(false);
       setDraft(EMPTY_BALLOT);
       setSavedBallot(EMPTY_BALLOT);
+      setIsEditingSealed(false);
+      setUnsealConfirmOpen(false);
+      setIncludeUpvotesOnWithdraw(false);
+      consumedInitialUnsealRef.current = false;
       void fetchResults(true);
       return;
     }
+
+    setIsEditingSealed(false);
+    setUnsealConfirmOpen(false);
+    setIncludeUpvotesOnWithdraw(false);
+    consumedInitialUnsealRef.current = false;
 
     // Signing in from guest mode with provisional Top-3 picks MUST preserve draft
     if (wasGuest && actorId && filledCount(draftRef.current) > 0) {
@@ -121,6 +144,52 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
 
     void fetchResults(true);
   }, [awardId, actorId, fetchResults]);
+
+  // Honor ?unseal=1 deep-link from Ceremony once viewer's saved ballot has loaded
+  useEffect(() => {
+    if (!initialUnseal || consumedInitialUnsealRef.current || loading) return;
+    if (filledCount(savedBallot) > 0) {
+      consumedInitialUnsealRef.current = true;
+      setIsEditingSealed(true);
+    }
+  }, [initialUnseal, loading, savedBallot]);
+
+  // Reset unseal states if the voter no longer has a saved ballot
+  useEffect(() => {
+    if (filledCount(savedBallot) === 0) {
+      setIsEditingSealed(false);
+      setUnsealConfirmOpen(false);
+      setIncludeUpvotesOnWithdraw(false);
+    }
+  }, [savedBallot]);
+
+  // Dismiss unseal popover on Escape or outside click
+  useEffect(() => {
+    if (!unsealConfirmOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !withdrawingBallot) {
+        setUnsealConfirmOpen(false);
+      }
+    };
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (withdrawingBallot) return;
+      const target = e.target as Node | null;
+      if (!target) return;
+      const inDesktop = unsealDesktopWrapRef.current?.contains(target) ?? false;
+      const inMobile = unsealMobileWrapRef.current?.contains(target) ?? false;
+      if (!inDesktop && !inMobile) {
+        setUnsealConfirmOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+    };
+  }, [unsealConfirmOpen, withdrawingBallot]);
 
   // Poll every 6s while tab visible
   useEffect(() => {
@@ -304,6 +373,9 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       setData(json);
       setSavedBallot(json.viewerBallot);
       setDraft(json.viewerBallot);
+      setIsEditingSealed(false);
+      setUnsealConfirmOpen(false);
+      setIncludeUpvotesOnWithdraw(false);
 
       if (!json.isClear) {
         fireBallotConfetti(originX, originY);
@@ -336,6 +408,92 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
       addToast(COPY.networkRetryError, "error");
     } finally {
       setSavingBallot(false);
+    }
+  };
+
+  const handleToggleUnsealConfirm = () => {
+    if (withdrawingBallot || savingBallot) return;
+    setUnsealConfirmOpen((prev) => {
+      if (!prev) {
+        setIncludeUpvotesOnWithdraw(false);
+      }
+      return !prev;
+    });
+  };
+
+  const handleEnterEditSealed = () => {
+    setUnsealConfirmOpen(false);
+    setIncludeUpvotesOnWithdraw(false);
+    setIsEditingSealed(true);
+  };
+
+  const handleCancelEditSealed = () => {
+    setDraft(savedBallot);
+    setIsEditingSealed(false);
+    setUnsealConfirmOpen(false);
+  };
+
+  const handleWithdrawBallot = async () => {
+    if (!actorId || withdrawingBallot) return;
+
+    const prevSaved = savedBallot;
+    const prevData = data;
+    setWithdrawingBallot(true);
+
+    try {
+      const res = await fetch(
+        `/api/awards/${encodeURIComponent(awardId)}/ballot`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actorId,
+            includeUpvotes: includeUpvotesOnWithdraw,
+          }),
+        }
+      );
+
+      const json = (await res.json()) as AwardResultsResponse & {
+        error?: string;
+        unsealed?: boolean;
+        removedBallots?: number;
+        removedUpvotes?: number;
+      };
+
+      if (!res.ok) {
+        setSavedBallot(prevSaved);
+        if (prevData) setData(prevData);
+        addToast(json.error || COPY.networkRetryError, "error");
+        return;
+      }
+
+      setData(json);
+      setSavedBallot(json.viewerBallot);
+      setDraft(json.viewerBallot);
+      setIsEditingSealed(false);
+      setUnsealConfirmOpen(false);
+      setIncludeUpvotesOnWithdraw(false);
+
+      // Do NOT fire confetti on ballot withdrawal
+      addToast(COPY.ballotWithdrawnToast, "info", "Ballot Unsealed");
+
+      if (json.removedUpvotes && json.removedUpvotes > 0) {
+        addToast(
+          `Also removed ${json.removedUpvotes} Table Salt ${
+            json.removedUpvotes === 1 ? "upvote" : "upvotes"
+          } in this category.`,
+          "info",
+          "Table Salt Cleared"
+        );
+      }
+
+      void refreshBootstrap();
+    } catch {
+      setSavedBallot(prevSaved);
+      if (prevData) setData(prevData);
+      addToast(COPY.networkRetryError, "error");
+    } finally {
+      setWithdrawingBallot(false);
     }
   };
 
@@ -448,18 +606,23 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
   const hadSavedBallot = filledCount(savedBallot) > 0;
   const sealCtaLabel = savingBallot
     ? "SEALING IN WAX..."
-    : draftFilled === 0 && hadSavedBallot
-      ? "CLEAR MY BALLOT"
-      : hadSavedBallot && !isDirty
-        ? "BALLOT SEALED ✓"
-        : hadSavedBallot
-          ? `AMEND MY TESTIMONY (${draftFilled}/3)`
-          : draftFilled === 3
-            ? "SEAL & CAST OFFICIAL BALLOT"
-            : `SEAL BALLOT (${draftFilled}/3 SLOTS)`;
+    : withdrawingBallot
+      ? "UNSEALING..."
+      : draftFilled === 0 && hadSavedBallot
+        ? "CLEAR MY BALLOT"
+        : hadSavedBallot && isEditingSealed
+          ? "RE-SEAL BALLOT"
+          : hadSavedBallot && !isDirty
+            ? "BALLOT SEALED ✓"
+            : hadSavedBallot
+              ? `AMEND MY TESTIMONY (${draftFilled}/3)`
+              : draftFilled === 3
+                ? "SEAL & CAST OFFICIAL BALLOT"
+                : `SEAL BALLOT (${draftFilled}/3 SLOTS)`;
 
   const canSubmitBallot =
     !savingBallot &&
+    !withdrawingBallot &&
     (isDirty || (draftFilled > 0 && !hadSavedBallot)) &&
     (draftFilled > 0 || hadSavedBallot);
 
@@ -763,6 +926,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                   const viewerUpvoted = viewerUpvotedSet.has(entry.id);
                   const isOwnDeck = Boolean(actorId && entry.owner.id === actorId);
                   const upvoteLockedBySavedRank = savedRank !== null;
+                  const commentCount = getEntryCommentCount(entry);
 
                   return (
                     <motion.div
@@ -890,34 +1054,64 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                             </p>
                           )}
 
-                          {revealed ? (
-                            <div
-                              className="tabular-nums"
-                              style={{
-                                fontSize: "0.72rem",
-                                color: "var(--ink-muted)",
-                                marginBottom: 10,
-                              }}
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              marginBottom: 10,
+                            }}
+                          >
+                            {revealed ? (
+                              <div
+                                className="tabular-nums"
+                                style={{
+                                  fontSize: "0.72rem",
+                                  color: "var(--ink-muted)",
+                                  minWidth: 0,
+                                }}
+                              >
+                                🥇{revealed.rank1Count} 🥈{revealed.rank2Count} 🥉
+                                {revealed.rank3Count} · ♥{revealed.upvoteCount}
+                              </div>
+                            ) : (
+                              <div
+                                style={{
+                                  fontSize: "0.72rem",
+                                  color: "var(--ink-muted)",
+                                  fontStyle: "italic",
+                                  minWidth: 0,
+                                }}
+                              >
+                                {draftRank !== null
+                                  ? `${rankMedal(draftRank)} On your ballot • Unseals at ${revealThreshold} votes`
+                                  : viewerUpvoted
+                                    ? `♥ Your salt recorded • Unseals at ${revealThreshold} votes`
+                                    : `Public tally unseals at ${revealThreshold} votes`}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              className="comment-count-pill tabular-nums"
+                              data-has-comments={commentCount > 0 ? "true" : "false"}
+                              onClick={() => inspectEntry(entry, { focusComments: true })}
+                              aria-label={
+                                commentCount > 0
+                                  ? `View ${commentCount} table talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
+                                  : `Add table talk for ${entry.deckName || entry.commanderName}`
+                              }
+                              title={
+                                commentCount > 0
+                                  ? `${commentCount} table talk ${commentCount === 1 ? "note" : "notes"}`
+                                  : "Add table talk"
+                              }
                             >
-                              🥇{revealed.rank1Count} 🥈{revealed.rank2Count} 🥉
-                              {revealed.rank3Count} · ♥{revealed.upvoteCount}
-                            </div>
-                          ) : (
-                            <div
-                              style={{
-                                fontSize: "0.72rem",
-                                color: "var(--ink-muted)",
-                                marginBottom: 10,
-                                fontStyle: "italic",
-                              }}
-                            >
-                              {draftRank !== null
-                                ? `${rankMedal(draftRank)} On your ballot • Unseals at ${revealThreshold} votes`
-                                : viewerUpvoted
-                                  ? `♥ Your salt recorded • Unseals at ${revealThreshold} votes`
-                                  : `Public tally unseals at ${revealThreshold} votes`}
-                            </div>
-                          )}
+                              <span aria-hidden="true">💬</span>
+                              {commentCount > 0 && <span>{commentCount}</span>}
+                            </button>
+                          </div>
                         </div>
 
                         {/* Action Bar: Heart + #1/#2/#3 */}
@@ -1008,17 +1202,44 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                         </div>
 
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <h3
-                            className="font-editorial"
+                          <div
                             style={{
-                              margin: "0 0 4px",
-                              fontSize: "1.02rem",
-                              color: "var(--ink-ivory)",
-                              lineHeight: 1.2,
+                              display: "flex",
+                              alignItems: "flex-start",
+                              justifyContent: "space-between",
+                              gap: 6,
+                              marginBottom: 4,
                             }}
                           >
-                            {entry.deckName || entry.commanderName}
-                          </h3>
+                            <h3
+                              className="font-editorial"
+                              style={{
+                                margin: 0,
+                                fontSize: "1.02rem",
+                                color: "var(--ink-ivory)",
+                                lineHeight: 1.2,
+                                minWidth: 0,
+                                wordBreak: "break-word",
+                              }}
+                            >
+                              {entry.deckName || entry.commanderName}
+                            </h3>
+                            <button
+                              type="button"
+                              className="comment-count-pill tabular-nums"
+                              data-has-comments={commentCount > 0 ? "true" : "false"}
+                              data-testid="card-comment-badge"
+                              onClick={() => inspectEntry(entry, { focusComments: true })}
+                              aria-label={
+                                commentCount > 0
+                                  ? `View ${commentCount} table talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
+                                  : `Add table talk for ${entry.deckName || entry.commanderName}`
+                              }
+                            >
+                              <span aria-hidden="true">💬</span>
+                              {commentCount > 0 && <span>{commentCount}</span>}
+                            </button>
+                          </div>
                           <div
                             style={{
                               display: "flex",
@@ -1253,7 +1474,15 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
               aria-label="Your Official Ballot"
               style={{ position: "sticky", top: 76 }}
             >
-              <div className="jankies-plaque" style={{ padding: "22px 20px 20px" }}>
+              <div
+                ref={unsealDesktopWrapRef}
+                className="jankies-plaque"
+                data-editing-sealed={isEditingSealed ? "true" : "false"}
+                style={{
+                  padding: "22px 20px 20px",
+                  borderColor: isEditingSealed ? "var(--gold-champagne)" : undefined,
+                }}
+              >
                 <div style={{ textAlign: "center", marginBottom: 14 }}>
                   <h2
                     className="font-display text-gold-foil"
@@ -1289,6 +1518,39 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                       }}
                     >
                       Guest mode — pick your Top 3, then sign in to seal
+                    </div>
+                  )}
+
+                  {hadSavedBallot && (
+                    <div className="ballot-summary-status-row">
+                      {isEditingSealed ? (
+                        <>
+                          <span className="badge-unsealed-edit">
+                            🔓 UNSEALED · DRAFT
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCancelEditSealed}
+                            className="ballot-summary-link-btn"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="badge-sealed">✓ SEALED</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleUnsealConfirm}
+                            aria-expanded={unsealConfirmOpen}
+                            aria-haspopup="dialog"
+                            className="ballot-summary-unseal-link"
+                            data-testid="summary-unseal-btn"
+                          >
+                            🔓 Unseal
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1477,20 +1739,74 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                   </p>
                 )}
 
-                <button
-                  type="button"
-                  onClick={(e) => void handleSaveBallot(e)}
-                  disabled={!canSubmitBallot}
-                  className="btn-gold-foil"
-                  style={{ width: "100%" }}
-                >
-                  {sealCtaLabel}
-                </button>
+                {unsealConfirmOpen && hadSavedBallot && (
+                  <UnsealBallotPopover
+                    variant="desktop"
+                    includeUpvotes={includeUpvotesOnWithdraw}
+                    viewerUpvoteCount={viewerUpvotedSet.size}
+                    withdrawing={withdrawingBallot}
+                    onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
+                    onEditAndReseal={handleEnterEditSealed}
+                    onWithdraw={() => void handleWithdrawBallot()}
+                    onClose={() => setUnsealConfirmOpen(false)}
+                  />
+                )}
+
+                {hadSavedBallot ? (
+                  <div className="ballot-cta-row">
+                    <button
+                      type="button"
+                      onClick={(e) => void handleSaveBallot(e)}
+                      disabled={!canSubmitBallot}
+                      className="btn-gold-foil ballot-cta-primary"
+                      data-testid="desktop-seal-cta"
+                    >
+                      {sealCtaLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleUnsealConfirm}
+                      disabled={savingBallot || withdrawingBallot}
+                      aria-expanded={unsealConfirmOpen}
+                      aria-haspopup="dialog"
+                      className="btn-unseal-velvet"
+                      data-active={unsealConfirmOpen ? "true" : "false"}
+                      data-testid="desktop-unseal-btn"
+                    >
+                      🔓 Unseal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => void handleSaveBallot(e)}
+                    disabled={!canSubmitBallot}
+                    className="btn-gold-foil"
+                    style={{ width: "100%" }}
+                    data-testid="desktop-seal-cta"
+                  >
+                    {sealCtaLabel}
+                  </button>
+                )}
+
+                {isEditingSealed && !isDirty && (
+                  <p className="ballot-edit-hint">
+                    Picks unlocked — adjust any slot above to enable Re-seal, or{" "}
+                    <button
+                      type="button"
+                      onClick={handleCancelEditSealed}
+                      className="ballot-inline-reset-btn"
+                    >
+                      cancel editing
+                    </button>
+                    .
+                  </p>
+                )}
 
                 {isDirty && (
                   <button
                     type="button"
-                    onClick={() => setDraft(savedBallot)}
+                    onClick={handleCancelEditSealed}
                     style={{
                       width: "100%",
                       marginTop: 8,
@@ -1502,7 +1818,7 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
                       padding: 4,
                     }}
                   >
-                    Discard unsaved changes
+                    {isEditingSealed ? "Cancel editing & keep sealed ballot" : "Discard unsaved changes"}
                   </button>
                 )}
 
@@ -1526,7 +1842,25 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
 
       {/* MOBILE STICKY BOTTOM BALLOT DOCK (390px) */}
       {allEntries.length > 0 && (
-        <div className="mobile-ballot-dock" aria-label="Sticky Ballot Dock">
+        <div
+          ref={unsealMobileWrapRef}
+          className="mobile-ballot-dock"
+          data-editing-sealed={isEditingSealed ? "true" : "false"}
+          aria-label="Sticky Ballot Dock"
+        >
+          {unsealConfirmOpen && hadSavedBallot && (
+            <UnsealBallotPopover
+              variant="mobile"
+              includeUpvotes={includeUpvotesOnWithdraw}
+              viewerUpvoteCount={viewerUpvotedSet.size}
+              withdrawing={withdrawingBallot}
+              onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
+              onEditAndReseal={handleEnterEditSealed}
+              onWithdraw={() => void handleWithdrawBallot()}
+              onClose={() => setUnsealConfirmOpen(false)}
+            />
+          )}
+
           {/* Center diamond ornament along top rail */}
           <div
             aria-hidden="true"
@@ -1544,6 +1878,19 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
           >
             ◈
           </div>
+
+          {hadSavedBallot && isEditingSealed && (
+            <div className="mobile-dock-edit-bar">
+              <span>🔓 Ballot unsealed — edit picks &amp; re-seal</span>
+              <button
+                type="button"
+                onClick={handleCancelEditSealed}
+                className="ballot-summary-link-btn"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
 
           <div
             style={{
@@ -1685,17 +2032,138 @@ export function AwardStageClient({ awardId }: { awardId: string }) {
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => void handleSaveBallot(e)}
-            disabled={!canSubmitBallot}
-            className="btn-gold-foil"
-            style={{ width: "100%", minHeight: 48 }}
-          >
-            {sealCtaLabel}
-          </button>
+          {hadSavedBallot ? (
+            <div className="ballot-cta-row ballot-cta-row--mobile">
+              <button
+                type="button"
+                onClick={(e) => void handleSaveBallot(e)}
+                disabled={!canSubmitBallot}
+                className="btn-gold-foil ballot-cta-primary"
+                style={{ minHeight: 46 }}
+                data-testid="mobile-seal-cta"
+              >
+                {sealCtaLabel}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleUnsealConfirm}
+                disabled={savingBallot || withdrawingBallot}
+                aria-expanded={unsealConfirmOpen}
+                aria-haspopup="dialog"
+                className="btn-unseal-velvet"
+                data-active={unsealConfirmOpen ? "true" : "false"}
+                style={{ minHeight: 46 }}
+                data-testid="mobile-unseal-btn"
+              >
+                🔓 Unseal
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => void handleSaveBallot(e)}
+              disabled={!canSubmitBallot}
+              className="btn-gold-foil"
+              style={{ width: "100%", minHeight: 48 }}
+              data-testid="mobile-seal-cta"
+            >
+              {sealCtaLabel}
+            </button>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+function UnsealBallotPopover({
+  variant,
+  includeUpvotes,
+  viewerUpvoteCount,
+  withdrawing,
+  onToggleIncludeUpvotes,
+  onEditAndReseal,
+  onWithdraw,
+  onClose,
+}: {
+  variant: "desktop" | "mobile";
+  includeUpvotes: boolean;
+  viewerUpvoteCount: number;
+  withdrawing: boolean;
+  onToggleIncludeUpvotes: (checked: boolean) => void;
+  onEditAndReseal: () => void;
+  onWithdraw: () => void;
+  onClose: () => void;
+}) {
+  const titleId = `unseal-dialog-title-${variant}`;
+  return (
+    <div
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby={titleId}
+      className={`unseal-confirm-popover unseal-confirm-popover--${variant}`}
+      data-testid="unseal-confirm-popover"
+    >
+      <div className="unseal-popover-header">
+        <span id={titleId} className="font-display unseal-popover-title">
+          🔓 UNSEAL BALLOT?
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={withdrawing}
+          aria-label="Close unseal options"
+          className="unseal-popover-close"
+        >
+          ×
+        </button>
+      </div>
+
+      <p className="unseal-popover-copy">
+        Unlock your current Top 3 to edit and re-seal, or withdraw your ballot
+        from this category.
+      </p>
+
+      <div className="unseal-popover-actions">
+        <button
+          type="button"
+          onClick={onEditAndReseal}
+          disabled={withdrawing}
+          className="btn-velvet-ghost unseal-popover-edit-btn"
+          data-testid="unseal-edit-btn"
+        >
+          ✎ Edit &amp; re-seal
+        </button>
+
+        <label className="unseal-salt-toggle">
+          <input
+            type="checkbox"
+            checked={includeUpvotes}
+            disabled={withdrawing}
+            onChange={(e) => onToggleIncludeUpvotes(e.target.checked)}
+            className="unseal-salt-checkbox"
+            data-testid="unseal-include-upvotes-toggle"
+          />
+          <span className="unseal-salt-label">
+            Also remove my Table Salt upvotes in this category
+            {viewerUpvoteCount > 0 ? (
+              <span className="unseal-salt-count tabular-nums">
+                ♥ {viewerUpvoteCount}
+              </span>
+            ) : null}
+          </span>
+        </label>
+
+        <button
+          type="button"
+          onClick={onWithdraw}
+          disabled={withdrawing}
+          className="btn-danger-velvet unseal-popover-withdraw-btn"
+          data-testid="unseal-withdraw-btn"
+        >
+          {withdrawing ? "UNSEALING & WITHDRAWING..." : "🔓 Withdraw ballot"}
+        </button>
+      </div>
     </div>
   );
 }

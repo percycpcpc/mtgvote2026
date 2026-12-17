@@ -28,6 +28,10 @@ export interface ProfilePickerPrompt {
   onSuccess?: (member: MemberDTO) => void;
 }
 
+export interface InspectEntryOptions {
+  focusComments?: boolean;
+}
+
 interface GalaContextValue {
   bootstrap: BootstrapResponse | null;
   loading: boolean;
@@ -40,8 +44,10 @@ interface GalaContextValue {
   addToast: (message: string, kind?: ToastKind, title?: string) => void;
   openProfilePicker: (prompt?: ProfilePickerPrompt) => void;
   openNominateModal: (onSuccess?: (entry: EntryDTO) => void) => void;
-  inspectEntry: (entry: EntryDTO) => void;
+  inspectEntry: (entry: EntryDTO, options?: InspectEntryOptions) => void;
   getOverallForEntry: (entryId: string) => OverallStandingDTO | null;
+  getEntryCommentCount: (entry: EntryDTO) => number;
+  setEntryCommentCount: (entryId: string, count: number) => void;
 }
 
 const GalaContext = createContext<GalaContextValue | null>(null);
@@ -60,6 +66,11 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
   const [nominateOpen, setNominateOpen] = useState(false);
   const nominateCallbackRef = useRef<((entry: EntryDTO) => void) | undefined>(undefined);
   const [inspectedEntry, setInspectedEntry] = useState<EntryDTO | null>(null);
+  const [inspectFocusComments, setInspectFocusComments] = useState(false);
+  const [inspectRequestSeq, setInspectRequestSeq] = useState(0);
+  const [commentCountOverrides, setCommentCountOverrides] = useState<
+    Record<string, number>
+  >({});
 
   const actorIdRef = useRef<string | null>(null);
   actorIdRef.current = actorId;
@@ -104,6 +115,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) return;
       const data = (await res.json()) as BootstrapResponse;
       setBootstrap(data);
+      setCommentCountOverrides({});
 
       // If stored actorId no longer exists in DB, clear it so picker opens cleanly
       if (vid && data.members.length > 0 && !data.members.some((m) => m.id === vid)) {
@@ -197,9 +209,60 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     [openProfilePicker]
   );
 
-  const inspectEntry = useCallback((entry: EntryDTO) => {
-    setInspectedEntry(entry);
+  const inspectEntry = useCallback(
+    (entry: EntryDTO, options?: InspectEntryOptions) => {
+      setInspectedEntry(entry);
+      setInspectFocusComments(Boolean(options?.focusComments));
+      setInspectRequestSeq((n) => n + 1);
+    },
+    []
+  );
+
+  const setEntryCommentCount = useCallback((entryId: string, count: number) => {
+    const safeCount = Math.max(0, count);
+    setCommentCountOverrides((prev) => ({ ...prev, [entryId]: safeCount }));
+    setBootstrap((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        entries: prev.entries.map((e) =>
+          e.id === entryId ? { ...e, commentCount: safeCount } : e
+        ),
+      };
+    });
   }, []);
+
+  const bootstrapCommentCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    if (bootstrap?.entries) {
+      for (const e of bootstrap.entries) {
+        map.set(e.id, e.commentCount ?? 0);
+      }
+    }
+    return map;
+  }, [bootstrap?.entries]);
+
+  const getEntryCommentCount = useCallback(
+    (entry: EntryDTO): number => {
+      const override = commentCountOverrides[entry.id];
+      if (override !== undefined) return override;
+      const fromBootstrap = bootstrapCommentCountById.get(entry.id);
+      if (fromBootstrap !== undefined) return fromBootstrap;
+      return entry.commentCount ?? 0;
+    },
+    [commentCountOverrides, bootstrapCommentCountById]
+  );
+
+  const resolvedInspectedEntry = useMemo(() => {
+    if (!inspectedEntry) return null;
+    const latest =
+      bootstrap?.entries.find((e) => e.id === inspectedEntry.id) ?? inspectedEntry;
+    const override = commentCountOverrides[latest.id];
+    if (override !== undefined && override !== latest.commentCount) {
+      return { ...latest, commentCount: override };
+    }
+    return latest;
+  }, [inspectedEntry, bootstrap?.entries, commentCountOverrides]);
 
   const actor = useMemo(() => {
     if (!actorId || !bootstrap) return null;
@@ -229,6 +292,8 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       openNominateModal,
       inspectEntry,
       getOverallForEntry,
+      getEntryCommentCount,
+      setEntryCommentCount,
     }),
     [
       bootstrap,
@@ -244,6 +309,8 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       openNominateModal,
       inspectEntry,
       getOverallForEntry,
+      getEntryCommentCount,
+      setEntryCommentCount,
     ]
   );
 
@@ -304,9 +371,19 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
         }}
       />
       <CardInspectModal
-        entry={inspectedEntry}
-        overall={inspectedEntry ? getOverallForEntry(inspectedEntry.id) : null}
-        onClose={() => setInspectedEntry(null)}
+        entry={resolvedInspectedEntry}
+        overall={
+          resolvedInspectedEntry
+            ? getOverallForEntry(resolvedInspectedEntry.id)
+            : null
+        }
+        focusComments={inspectFocusComments}
+        focusToken={inspectRequestSeq}
+        pickerOpen={profilePickerOpen}
+        onClose={() => {
+          setInspectedEntry(null);
+          setInspectFocusComments(false);
+        }}
       />
     </GalaContext.Provider>
   );

@@ -20,8 +20,22 @@ export function serializeAward(a: Award): AwardDTO {
   };
 }
 
+export const ENTRY_INCLUDE = {
+  owner: true,
+  submittedBy: true,
+  _count: {
+    select: {
+      comments: true,
+    },
+  },
+} as const;
+
 export function serializeEntry(
-  e: Entry & { owner: Member; submittedBy: Member }
+  e: Entry & {
+    owner: Member;
+    submittedBy: Member;
+    _count?: { comments: number };
+  }
 ): EntryDTO {
   return {
     id: e.id,
@@ -39,6 +53,7 @@ export function serializeEntry(
     createdAt: e.createdAt.toISOString(),
     owner: serializeMember(e.owner),
     submittedBy: serializeMember(e.submittedBy),
+    commentCount: e._count?.comments ?? 0,
   };
 }
 

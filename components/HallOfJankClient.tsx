@@ -18,6 +18,7 @@ export function HallOfJankClient() {
     addToast,
     openNominateModal,
     inspectEntry,
+    getEntryCommentCount,
     refreshBootstrap,
     getOverallForEntry,
   } = useGala();
@@ -487,6 +488,7 @@ export function HallOfJankClient() {
           <div className="hall-grid">
             {filteredEntries.map((entry) => {
               const overall = getOverallForEntry(entry.id);
+              const commentCount = getEntryCommentCount(entry);
               const editable = canManage(entry);
               const isEditing = editingId === entry.id;
               const isConfirmingDelete = confirmDeleteId === entry.id;
@@ -701,14 +703,31 @@ export function HallOfJankClient() {
                       gap: 8,
                     }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => inspectEntry(entry)}
-                      className="btn-velvet-ghost"
-                      style={{ padding: "6px 11px", fontSize: "0.7rem" }}
-                    >
-                      INSPECT CARD
-                    </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={() => inspectEntry(entry)}
+                        className="btn-velvet-ghost"
+                        style={{ padding: "6px 11px", fontSize: "0.7rem" }}
+                      >
+                        INSPECT CARD
+                      </button>
+                      <button
+                        type="button"
+                        className="comment-count-pill tabular-nums"
+                        data-has-comments={commentCount > 0 ? "true" : "false"}
+                        data-testid="card-comment-badge"
+                        onClick={() => inspectEntry(entry, { focusComments: true })}
+                        aria-label={
+                          commentCount > 0
+                            ? `View ${commentCount} table talk ${commentCount === 1 ? "note" : "notes"} for ${entry.deckName || entry.commanderName}`
+                            : `Add table talk for ${entry.deckName || entry.commanderName}`
+                        }
+                      >
+                        <span aria-hidden="true">💬</span>
+                        <span>{commentCount > 0 ? commentCount : "Note"}</span>
+                      </button>
+                    </div>
 
                     {editable && !isEditing && (
                       <div style={{ display: "flex", gap: 6 }}>

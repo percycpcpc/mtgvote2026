@@ -17,6 +17,7 @@ model Member {
   ballots          Ballot[]
   upvotes          Upvote[]
   events           VoteEvent[]
+  deckComments     DeckComment[]
 }
 
 model Award {
@@ -48,6 +49,7 @@ model Entry {
   submittedBy Member   @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
   ballots     Ballot[]
   upvotes     Upvote[]
+  comments    DeckComment[]
 
   @@index([ownerId])
 }
@@ -99,4 +101,19 @@ model VoteEvent {
   member Member? @relation(fields: [memberId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+model DeckComment {
+  id          String   @id @default(uuid())
+  entryId     String
+  authorId    String?
+  kind        String   @default("comment")
+  isAnonymous Boolean  @default(false)
+  content     String
+  createdAt   DateTime @default(now())
+
+  entry  Entry   @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  author Member? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([entryId, createdAt])
 }

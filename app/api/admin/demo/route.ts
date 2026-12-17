@@ -14,11 +14,16 @@ export async function DELETE() {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Explicitly remove comments attached to demo entries before deleting entries
+      await tx.deckComment.deleteMany({
+        where: { entry: { isDemo: true } },
+      });
+
       const deletedEntries = await tx.entry.deleteMany({
         where: { isDemo: true },
       });
 
-      // Remove Demo Guest if they have no remaining entries or votes
+      // Remove Demo Guest if they have no remaining entries, votes, or comments
       const demoGuest = await tx.member.findFirst({
         where: { name: "Demo Guest" },
         include: {
@@ -28,6 +33,7 @@ export async function DELETE() {
               submittedEntries: true,
               ballots: true,
               upvotes: true,
+              deckComments: true,
             },
           },
         },
@@ -39,7 +45,8 @@ export async function DELETE() {
         demoGuest._count.ownedEntries === 0 &&
         demoGuest._count.submittedEntries === 0 &&
         demoGuest._count.ballots === 0 &&
-        demoGuest._count.upvotes === 0
+        demoGuest._count.upvotes === 0 &&
+        demoGuest._count.deckComments === 0
       ) {
         await tx.member.delete({ where: { id: demoGuest.id } });
         deletedDemoMember = true;

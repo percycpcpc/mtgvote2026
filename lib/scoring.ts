@@ -399,3 +399,50 @@ export function detectSelfVote(
   }
   return false;
 }
+
+export interface BallotWithdrawalResult {
+  ballots: RawBallotRecord[];
+  upvotes: RawUpvoteRecord[];
+  removedBallots: RawBallotRecord[];
+  removedUpvotes: RawUpvoteRecord[];
+}
+
+export function applyBallotWithdrawal(
+  ballots: readonly RawBallotRecord[],
+  upvotes: readonly RawUpvoteRecord[],
+  params: {
+    awardId: string;
+    memberId: string;
+    includeUpvotes?: boolean;
+  }
+): BallotWithdrawalResult {
+  const { awardId, memberId, includeUpvotes = false } = params;
+  const remainingBallots: RawBallotRecord[] = [];
+  const removedBallots: RawBallotRecord[] = [];
+
+  for (const b of ballots) {
+    if (b.awardId === awardId && b.memberId === memberId) {
+      removedBallots.push(b);
+    } else {
+      remainingBallots.push(b);
+    }
+  }
+
+  const remainingUpvotes: RawUpvoteRecord[] = [];
+  const removedUpvotes: RawUpvoteRecord[] = [];
+
+  for (const u of upvotes) {
+    if (includeUpvotes && u.awardId === awardId && u.memberId === memberId) {
+      removedUpvotes.push(u);
+    } else {
+      remainingUpvotes.push(u);
+    }
+  }
+
+  return {
+    ballots: remainingBallots,
+    upvotes: remainingUpvotes,
+    removedBallots,
+    removedUpvotes,
+  };
+}

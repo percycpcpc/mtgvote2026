@@ -104,6 +104,8 @@ export const COPY = {
     "Amendment notarized. History has been quietly rewritten.",
   ballotClearedToast:
     "Envelope wiped clean. Your conscience remains questionable.",
+  ballotWithdrawnToast:
+    "🔓 Ballot unsealed & withdrawn — your podium points were removed.",
   networkRetryError:
     "The teleprompter caught fire. Please try your ballot submission again.",
 } as const;

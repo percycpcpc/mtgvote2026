@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import type { AwardDTO, EntryDTO, MemberDTO } from "@/lib/types";
+import { DECK_COMMENT_KIND_META, formatRelativeCommentTime } from "@/lib/comments";
+import type {
+  AdminDeckCommentDTO,
+  AwardDTO,
+  EntryDTO,
+  MemberDTO,
+} from "@/lib/types";
 import { useGala } from "./GalaContext";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { DecoDivider, LaurelCrest } from "./Ornaments";
@@ -47,6 +53,11 @@ export function AdminVaultClient() {
   const [awardOversight, setAwardOversight] = useState<
     Record<string, AwardOversightRow>
   >({});
+  const [recentComments, setRecentComments] = useState<AdminDeckCommentDTO[]>([]);
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(
+    null
+  );
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [entryOwnerId, setEntryOwnerId] = useState("");
   const [entryDeckName, setEntryDeckName] = useState("");
@@ -79,6 +90,7 @@ export function AdminVaultClient() {
     const json = (await res.json()) as {
       roster?: RosterRow[];
       awardOversight?: AwardOversightRow[];
+      recentComments?: AdminDeckCommentDTO[];
     };
     setRoster(json.roster ?? []);
     const map: Record<string, AwardOversightRow> = {};
@@ -86,6 +98,7 @@ export function AdminVaultClient() {
       map[row.awardId] = row;
     }
     setAwardOversight(map);
+    setRecentComments(json.recentComments ?? []);
   }, []);
 
   useEffect(() => {
@@ -235,7 +248,35 @@ export function AdminVaultClient() {
     }
     setConfirmDeleteId(null);
     await refreshBootstrap();
+    await loadRoster();
     addToast("Deck struck from the official roster.", "info");
+  };
+
+  const handleDeleteComment = async (comment: AdminDeckCommentDTO) => {
+    setDeletingCommentId(comment.id);
+    try {
+      const res = await fetch(
+        `/api/entries/${encodeURIComponent(comment.entryId)}/comments`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ commentId: comment.id }),
+        }
+      );
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        addToast(json.error || "Unable to remove comment.", "error");
+        return;
+      }
+      setConfirmDeleteCommentId(null);
+      setRecentComments((prev) => prev.filter((item) => item.id !== comment.id));
+      await refreshBootstrap();
+      addToast("Table talk note removed by Committee decree.", "info");
+    } catch {
+      addToast("Network error while removing comment.", "error");
+    } finally {
+      setDeletingCommentId(null);
+    }
   };
 
   const handlePurgeDemo = async () => {
@@ -824,6 +865,180 @@ export function AdminVaultClient() {
                             </div>
                           </div>
                         )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* 2B. TABLE TALK MODERATION */}
+            <section
+              className="jankies-plaque"
+              style={{ padding: "24px 22px" }}
+              data-testid="admin-table-talk-moderation"
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  marginBottom: 14,
+                }}
+              >
+                <div>
+                  <h2
+                    className="font-display text-gold-foil"
+                    style={{ margin: 0, fontSize: "1.2rem" }}
+                  >
+                    TABLE TALK MODERATION ({recentComments.length})
+                  </h2>
+                  <p
+                    style={{
+                      margin: "3px 0 0",
+                      fontSize: "0.82rem",
+                      color: "var(--ink-muted)",
+                    }}
+                  >
+                    Recent deck comments and moments. Real authors are revealed here for
+                    Committee accountability, with anonymous posts flagged.
+                  </p>
+                </div>
+              </div>
+
+              {recentComments.length === 0 ? (
+                <p style={{ color: "var(--ink-muted)", fontStyle: "italic", margin: 0 }}>
+                  No table talk notes have been posted yet.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {recentComments.map((comment) => {
+                    const meta = DECK_COMMENT_KIND_META[comment.kind];
+                    const confirming = confirmDeleteCommentId === comment.id;
+                    const isDeleting = deletingCommentId === comment.id;
+                    const realName = comment.realAuthor?.name ?? "Former Guest";
+                    const deckTitle =
+                      comment.entry.deckName || comment.entry.commanderName;
+
+                    return (
+                      <div
+                        key={comment.id}
+                        style={{
+                          padding: "11px 13px",
+                          borderRadius: 5,
+                          background: "rgba(20, 9, 11, 0.68)",
+                          border: "1px solid var(--gold-border-subtle)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                              gap: 7,
+                              fontSize: "0.82rem",
+                              minWidth: 0,
+                            }}
+                          >
+                            <strong style={{ color: "var(--ink-ivory)" }}>
+                              {realName}
+                            </strong>
+                            {comment.isAnonymous && (
+                              <span className="admin-anon-flag">[Anonymous]</span>
+                            )}
+                            <span
+                              className="table-talk-kind-badge"
+                              data-kind={comment.kind}
+                            >
+                              <span aria-hidden="true">{meta.icon}</span>
+                              {meta.shortLabel}
+                            </span>
+                            <span style={{ color: "var(--ink-muted)", fontSize: "0.78rem" }}>
+                              on{" "}
+                              <span style={{ color: "var(--gold-champagne)" }}>
+                                {deckTitle}
+                              </span>{" "}
+                              (Pilot: {comment.entry.ownerName})
+                            </span>
+                          </div>
+
+                          <div
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 8,
+                              flexShrink: 0,
+                            }}
+                          >
+                            <time
+                              dateTime={comment.createdAt}
+                              title={new Date(comment.createdAt).toLocaleString()}
+                              className="tabular-nums"
+                              style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}
+                            >
+                              {formatRelativeCommentTime(comment.createdAt)}
+                            </time>
+
+                            {!confirming ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCommentId(comment.id)}
+                                className="btn-danger-velvet"
+                                style={{ padding: "4px 9px", fontSize: "0.68rem" }}
+                              >
+                                DELETE
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => void handleDeleteComment(comment)}
+                                  className="btn-danger-velvet"
+                                  style={{ padding: "4px 9px", fontSize: "0.68rem" }}
+                                >
+                                  {isDeleting ? "..." : "CONFIRM"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteCommentId(null)}
+                                  className="btn-velvet-ghost"
+                                  style={{ padding: "4px 8px", fontSize: "0.68rem" }}
+                                >
+                                  CANCEL
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: "0.86rem",
+                            color: "var(--ink-linen)",
+                            lineHeight: 1.45,
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          {comment.content}
+                        </p>
                       </div>
                     );
                   })}

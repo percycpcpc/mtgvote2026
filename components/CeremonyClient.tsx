@@ -36,7 +36,7 @@ interface UnifiedStanding {
 }
 
 export function CeremonyClient() {
-  const { actorId, inspectEntry, openNominateModal } = useGala();
+  const { actorId, bootstrap, inspectEntry, openNominateModal } = useGala();
   const [data, setData] = useState<CeremonyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>("overall");
@@ -77,6 +77,16 @@ export function CeremonyClient() {
     if (!data || activeTab === "overall") return null;
     return data.awards.find((a) => a.award.id === activeTab) ?? null;
   }, [data, activeTab]);
+
+  const viewerVotedAwardIds = useMemo(
+    () => new Set(bootstrap?.viewerVotedAwardIds ?? []),
+    [bootstrap?.viewerVotedAwardIds]
+  );
+
+  const activeBoardViewerSealed = Boolean(
+    activeBoard &&
+      (activeBoard.viewerVoted ?? viewerVotedAwardIds.has(activeBoard.award.id))
+  );
 
   const unifiedStandings: UnifiedStanding[] = useMemo(() => {
     if (!data) return [];
@@ -211,7 +221,7 @@ export function CeremonyClient() {
               BALLOTS SEALED
             </div>
 
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <div className="ceremony-ballot-actions">
               <button
                 type="button"
                 onClick={handleToggleRevealMode}
@@ -220,15 +230,27 @@ export function CeremonyClient() {
               >
                 {revealMode ? "✦ REVEAL MODE: ON" : "✦ DRAMATIC REVEAL MODE"}
               </button>
-              {activeBoard && (
-                <Link
-                  href={`/awards/${activeBoard.award.id}`}
-                  className="btn-velvet-ghost"
-                  style={{ padding: "6px 12px", fontSize: "0.72rem" }}
-                >
-                  VOTE IN THIS CATEGORY →
-                </Link>
-              )}
+              {activeBoard &&
+                (activeBoardViewerSealed ? (
+                  <>
+                    <span className="badge-sealed">✓ YOUR BALLOT SEALED</span>
+                    <Link
+                      href={`/awards/${activeBoard.award.id}?unseal=1`}
+                      className="btn-unseal-velvet"
+                      style={{ padding: "6px 12px", fontSize: "0.72rem" }}
+                    >
+                      🔓 UNSEAL BALLOT
+                    </Link>
+                  </>
+                ) : (
+                  <Link
+                    href={`/awards/${activeBoard.award.id}`}
+                    className="btn-velvet-ghost"
+                    style={{ padding: "6px 12px", fontSize: "0.72rem" }}
+                  >
+                    VOTE IN THIS CATEGORY →
+                  </Link>
+                ))}
             </div>
           </div>
 
@@ -385,13 +407,23 @@ export function CeremonyClient() {
                 revealThreshold={revealThreshold}
                 action={
                   activeBoard ? (
-                    <Link
-                      href={`/awards/${activeBoard.award.id}`}
-                      className="btn-gold-foil"
-                      style={{ padding: "10px 18px" }}
-                    >
-                      CAST YOUR BALLOT IN THIS CATEGORY →
-                    </Link>
+                    activeBoardViewerSealed ? (
+                      <Link
+                        href={`/awards/${activeBoard.award.id}?unseal=1`}
+                        className="btn-unseal-velvet"
+                        style={{ padding: "10px 18px" }}
+                      >
+                        🔓 UNSEAL OR EDIT YOUR BALLOT →
+                      </Link>
+                    ) : (
+                      <Link
+                        href={`/awards/${activeBoard.award.id}`}
+                        className="btn-gold-foil"
+                        style={{ padding: "10px 18px" }}
+                      >
+                        CAST YOUR BALLOT IN THIS CATEGORY →
+                      </Link>
+                    )
                   ) : (
                     <Link
                       href="/"

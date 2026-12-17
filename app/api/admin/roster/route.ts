@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { serializeDeckComment } from "@/lib/comments";
 import { prisma } from "@/lib/prisma";
 import { computeAwardStandings, partitionAwardStandings } from "@/lib/scoring";
-import { serializeEntry, serializeMember } from "@/lib/serializers";
+import { ENTRY_INCLUDE, serializeEntry, serializeMember } from "@/lib/serializers";
+import type { AdminDeckCommentDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -15,15 +17,30 @@ export async function GET() {
       );
     }
 
-    const [members, awards, entriesRaw, ballots, upvotes] = await Promise.all([
+    const [members, awards, entriesRaw, ballots, upvotes, commentsRaw] = await Promise.all([
       prisma.member.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
       prisma.entry.findMany({
-        include: { owner: true, submittedBy: true },
+        include: ENTRY_INCLUDE,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
       prisma.ballot.findMany(),
       prisma.upvote.findMany(),
+      prisma.deckComment.findMany({
+        include: {
+          author: { select: { id: true, name: true, color: true } },
+          entry: {
+            select: {
+              id: true,
+              commanderName: true,
+              deckName: true,
+              owner: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 50,
+      }),
     ]);
 
     const entries = entriesRaw.map(serializeEntry);
@@ -77,7 +94,21 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ roster, awardOversight });
+    const recentComments: AdminDeckCommentDTO[] = commentsRaw.map((row) => {
+      const base = serializeDeckComment(row, { isAdmin: true });
+      return {
+        ...base,
+        realAuthor: base.realAuthor ?? null,
+        entry: {
+          id: row.entry.id,
+          commanderName: row.entry.commanderName,
+          deckName: row.entry.deckName,
+          ownerName: row.entry.owner.name,
+        },
+      };
+    });
+
+    return NextResponse.json({ roster, awardOversight, recentComments });
   } catch (err) {
     console.error("GET /api/admin/roster failed:", err);
     return NextResponse.json(

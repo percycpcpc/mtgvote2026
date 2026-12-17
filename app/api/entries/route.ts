@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { resolveCommanderByName } from "@/lib/scryfall";
-import { serializeEntry } from "@/lib/serializers";
+import { ENTRY_INCLUDE, serializeEntry } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +31,7 @@ const createEntrySchema = z.object({
 export async function GET() {
   try {
     const entries = await prisma.entry.findMany({
-      include: { owner: true, submittedBy: true },
+      include: ENTRY_INCLUDE,
       orderBy: { createdAt: "asc" },
     });
     return NextResponse.json({ entries: entries.map(serializeEntry) });
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
         submittedById: actor.id,
         isDemo: false,
       },
-      include: { owner: true, submittedBy: true },
+      include: ENTRY_INCLUDE,
     });
 
     return NextResponse.json({ entry: serializeEntry(created) }, { status: 201 });

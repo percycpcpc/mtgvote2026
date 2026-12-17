@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AWARD_REVEAL_THRESHOLD } from "./constants";
 import {
+  applyBallotWithdrawal,
   canUpvoteEntry,
   computeAwardStandings,
   computeBallotTransition,
@@ -11,7 +12,8 @@ import {
   pointsForRank,
   validateBallotRanks,
 } from "./scoring";
-import type { AwardDTO, EntryDTO, MemberDTO } from "./types";
+import { dedupeDispatchEvents, describeVoteEvent } from "./events";
+import type { AwardDTO, EntryDTO, MemberDTO, VoteEventDTO } from "./types";
 
 const memberA: MemberDTO = {
   id: "m-1",
@@ -49,6 +51,7 @@ function makeEntry(
     createdAt,
     owner,
     submittedBy: owner,
+    commentCount: 0,
   };
 }
 
@@ -361,5 +364,235 @@ describe("detectSelfVote & pickNextPaletteColor", () => {
     const first = pickNextPaletteColor([]);
     const second = pickNextPaletteColor([first]);
     expect(first).not.toBe(second);
+  });
+});
+
+describe("ballot withdrawal & unsealing semantics", () => {
+  const e1 = makeEntry("e1", "Tergrid, God of Fright", memberA, "2026-12-01T10:00:00.000Z");
+  const e2 = makeEntry("e2", "Atraxa, Praetors' Voice", memberB, "2026-12-01T11:00:00.000Z");
+  const e3 = makeEntry("e3", "The Ur-Dragon", memberA, "2026-12-01T12:00:00.000Z");
+
+  it("drops an entry from 3 supporters to 2 and re-seals standings when a voter withdraws", () => {
+    const initialBallots = [
+      { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+      { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 1 },
+      { awardId: award1.id, entryId: "e1", memberId: "m-3", rank: 2 },
+    ];
+    const initialUpvotes = [
+      { awardId: award1.id, entryId: "e2", memberId: "m-1" },
+    ];
+
+    // Before withdrawal: e1 has 3 supporters -> revealed on public podium
+    const beforeStandings = computeAwardStandings(
+      [e1, e2, e3],
+      initialBallots,
+      initialUpvotes,
+      award1.id,
+      "m-1"
+    );
+    const beforePartition = partitionAwardStandings(beforeStandings);
+    expect(beforePartition.revealed.map((s) => s.entry.id)).toEqual(["e1"]);
+    expect(beforePartition.revealed[0].isRevealed).toBe(true);
+    expect(beforePartition.revealed[0].voteCount).toBe(3);
+
+    // m-1 withdraws their ballot (default includeUpvotes: false)
+    const afterWithdraw = applyBallotWithdrawal(initialBallots, initialUpvotes, {
+      awardId: award1.id,
+      memberId: "m-1",
+      includeUpvotes: false,
+    });
+
+    expect(afterWithdraw.removedBallots).toHaveLength(1);
+    expect(afterWithdraw.removedUpvotes).toHaveLength(0);
+
+    // Standings now have 2 supporters -> returned to sealed (excluded from public podium)
+    const afterStandings = computeAwardStandings(
+      [e1, e2, e3],
+      afterWithdraw.ballots,
+      afterWithdraw.upvotes,
+      award1.id,
+      "m-1"
+    );
+    const e1Standing = afterStandings.find((s) => s.entry.id === "e1");
+    expect(e1Standing?.voteCount).toBe(2);
+    expect(e1Standing?.isRevealed).toBe(false);
+    expect(e1Standing?.viewerRank).toBeNull();
+
+    const afterPartition = partitionAwardStandings(afterStandings);
+    expect(afterPartition.revealed).toEqual([]);
+    // e1 (2 votes) and e2 (1 preserved upvote) are both sealed
+    expect(afterPartition.sealedCount).toBe(2);
+
+    // Overall standings must also exclude e1 now that award1 dropped below 3 votes
+    const overall = computeOverallStandings(
+      [e1, e2, e3],
+      [award1],
+      afterWithdraw.ballots,
+      afterWithdraw.upvotes
+    );
+    expect(overall).toEqual([]);
+  });
+
+  it("does not delete other voters' ballots or upvotes, nor ballots in other awards", () => {
+    const ballots = [
+      { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+      { awardId: award1.id, entryId: "e2", memberId: "m-1", rank: 2 },
+      { awardId: award2.id, entryId: "e1", memberId: "m-1", rank: 1 }, // other award
+      { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 1 }, // other voter
+    ];
+    const upvotes = [
+      { awardId: award1.id, entryId: "e3", memberId: "m-1" },
+      { awardId: award2.id, entryId: "e3", memberId: "m-1" }, // other award
+      { awardId: award1.id, entryId: "e3", memberId: "m-2" }, // other voter
+    ];
+
+    const res = applyBallotWithdrawal(ballots, upvotes, {
+      awardId: award1.id,
+      memberId: "m-1",
+      includeUpvotes: true,
+    });
+
+    expect(res.removedBallots).toEqual([
+      { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+      { awardId: award1.id, entryId: "e2", memberId: "m-1", rank: 2 },
+    ]);
+    expect(res.removedUpvotes).toEqual([
+      { awardId: award1.id, entryId: "e3", memberId: "m-1" },
+    ]);
+    expect(res.ballots).toEqual([
+      { awardId: award2.id, entryId: "e1", memberId: "m-1", rank: 1 },
+      { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 1 },
+    ]);
+    expect(res.upvotes).toEqual([
+      { awardId: award2.id, entryId: "e3", memberId: "m-1" },
+      { awardId: award1.id, entryId: "e3", memberId: "m-2" },
+    ]);
+  });
+
+  it("preserves standalone Table Salt upvotes when includeUpvotes is false and removes them when true", () => {
+    const ballots = [
+      { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+    ];
+    const upvotes = [
+      { awardId: award1.id, entryId: "e2", memberId: "m-1" },
+      { awardId: award1.id, entryId: "e3", memberId: "m-1" },
+    ];
+
+    const keepSalt = applyBallotWithdrawal(ballots, upvotes, {
+      awardId: award1.id,
+      memberId: "m-1",
+      includeUpvotes: false,
+    });
+    expect(keepSalt.removedBallots).toHaveLength(1);
+    expect(keepSalt.removedUpvotes).toHaveLength(0);
+    expect(keepSalt.upvotes).toHaveLength(2);
+
+    const dropSalt = applyBallotWithdrawal(ballots, upvotes, {
+      awardId: award1.id,
+      memberId: "m-1",
+      includeUpvotes: true,
+    });
+    expect(dropSalt.removedBallots).toHaveLength(1);
+    expect(dropSalt.removedUpvotes).toHaveLength(2);
+    expect(dropSalt.upvotes).toHaveLength(0);
+  });
+
+  it("treats re-sealing after withdrawal as a fresh ballot and unseals podium again at 3 supporters", () => {
+    const initialBallots = [
+      { awardId: award1.id, entryId: "e1", memberId: "m-1", rank: 1 },
+      { awardId: award1.id, entryId: "e1", memberId: "m-2", rank: 1 },
+      { awardId: award1.id, entryId: "e1", memberId: "m-3", rank: 2 },
+    ];
+
+    const withdrawn = applyBallotWithdrawal(initialBallots, [], {
+      awardId: award1.id,
+      memberId: "m-1",
+      includeUpvotes: false,
+    });
+
+    // Previous ballots for m-1 in award1 is now empty
+    const m1PrevBallots = withdrawn.ballots.filter(
+      (b) => b.awardId === award1.id && b.memberId === "m-1"
+    );
+    expect(m1PrevBallots).toEqual([]);
+
+    const resealPlan = computeBallotTransition(m1PrevBallots, {
+      "1": "e1",
+      "2": "e2",
+      "3": null,
+    });
+    expect(resealPlan.isAmendment).toBe(false);
+    expect(resealPlan.isClear).toBe(false);
+    expect(resealPlan.toInsert).toEqual([
+      { rank: 1, entryId: "e1" },
+      { rank: 2, entryId: "e2" },
+    ]);
+
+    const resealedBallots = [
+      ...withdrawn.ballots,
+      ...resealPlan.toInsert.map((item) => ({
+        awardId: award1.id,
+        entryId: item.entryId,
+        memberId: "m-1",
+        rank: item.rank,
+      })),
+    ];
+
+    const finalStandings = computeAwardStandings(
+      [e1, e2, e3],
+      resealedBallots,
+      [],
+      award1.id,
+      "m-1"
+    );
+    const { revealed } = partitionAwardStandings(finalStandings);
+    expect(revealed.map((s) => s.entry.id)).toEqual(["e1"]);
+    expect(revealed[0].voteCount).toBe(3);
+    expect(revealed[0].isRevealed).toBe(true);
+  });
+
+  it("formats unseal/withdraw and unknown VoteEvent actions safely and dedupes multi-slot unseals", () => {
+    expect(describeVoteEvent({ action: "unseal" })).toBe("🔓 withdrew a ballot");
+    expect(describeVoteEvent({ action: "withdraw" })).toBe("🔓 withdrew a ballot");
+    expect(describeVoteEvent({ action: "unknown_future_action" })).toBe(
+      "updated their ballot"
+    );
+
+    const events: VoteEventDTO[] = [
+      {
+        id: "ev-1",
+        memberId: "m-1",
+        memberName: "Dave",
+        memberColor: "#f2d675",
+        awardTitle: award1.title,
+        commanderName: "",
+        action: "unseal",
+        createdAt: "2026-12-17T12:00:01.000Z",
+      },
+      {
+        id: "ev-2",
+        memberId: "m-1",
+        memberName: "Dave",
+        memberColor: "#f2d675",
+        awardTitle: award1.title,
+        commanderName: "",
+        action: "unseal",
+        createdAt: "2026-12-17T12:00:01.200Z",
+      },
+      {
+        id: "ev-3",
+        memberId: "m-1",
+        memberName: "Dave",
+        memberColor: "#f2d675",
+        awardTitle: award1.title,
+        commanderName: "",
+        action: "rank_1",
+        createdAt: "2026-12-17T12:00:00.500Z",
+      },
+    ];
+
+    const deduped = dedupeDispatchEvents(events);
+    // The two unseal rows collapse into one, while keeping the distinct seal event visible
+    expect(deduped.map((e) => e.id)).toEqual(["ev-1", "ev-3"]);
   });
 });

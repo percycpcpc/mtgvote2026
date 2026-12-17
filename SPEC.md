@@ -26,28 +26,33 @@
 - Node 22 (`engines: { "node": ">=22" }`), multi-stage `Dockerfile` + `docker-entrypoint.sh` (runs `prisma migrate deploy` then idempotent seed then `node server.js`), modeled on Percy's `trademtg` Dockerfile (must copy `prisma/` and `scripts/` into runner stage).
 
 ## 3. Data Model (Prisma)
-- `Member`: `id` (uuid), `name` (unique, 1–40 chars), `color` (hex from 10-color palette), `createdAt`. Relations: `ownedEntries Entry[] @relation("EntryOwner")`, `submittedEntries Entry[] @relation("EntrySubmitter")`, `ballots Ballot[]`, `upvotes Upvote[]`, `events VoteEvent[]`.
+- `Member`: `id` (uuid), `name` (unique, 1–40 chars), `color` (hex from 10-color palette), `createdAt`. Relations: `ownedEntries Entry[] @relation("EntryOwner")`, `submittedEntries Entry[] @relation("EntrySubmitter")`, `ballots Ballot[]`, `upvotes Upvote[]`, `events VoteEvent[]`, `deckComments DeckComment[]`.
 - `Award`: `id` (uuid), `title` (string), `citation` (string), `sortOrder` (Int, unique), `createdAt`. Relation: `ballots Ballot[]`, `upvotes Upvote[]`.
-- `Entry`: `id` (uuid), `scryfallId` (string uuid), `commanderName` (string), `imageUrl` (string), `artCropUrl` (string), `setCode` (string), `colors` (String[] — color identity), `deckName` (string, default `""`), `tagline` (string, default `""`, max 160 chars), `ownerId` (uuid), `submittedById` (uuid), `createdAt`. Relations: `owner Member @relation("EntryOwner")`, `submittedBy Member @relation("EntrySubmitter")`, `ballots Ballot[]`, `upvotes Upvote[]`. Index on `[ownerId]`.
+- `Entry`: `id` (uuid), `scryfallId` (string uuid), `commanderName` (string), `imageUrl` (string), `artCropUrl` (string), `setCode` (string), `colors` (String[] — color identity), `deckName` (string, default `""`), `tagline` (string, default `""`, max 160 chars), `ownerId` (uuid), `submittedById` (uuid), `createdAt`. Relations: `owner Member @relation("EntryOwner")`, `submittedBy Member @relation("EntrySubmitter")`, `ballots Ballot[]`, `upvotes Upvote[]`, `comments DeckComment[]`. Index on `[ownerId]`.
+- `DeckComment`: `id` (uuid), `entryId` (uuid, `onDelete: Cascade`), `authorId` (uuid nullable, `onDelete: SetNull` — always stored internally for Committee moderation even when posted anonymously), `kind` (`"comment"` | `"funny"` | `"memorable"`, default `"comment"`), `isAnonymous` (boolean, default `false`), `content` (string, 1–500 trimmed chars), `createdAt`. Index on `[entryId, createdAt]`.
 - `Ballot`: `id` (uuid), `awardId` (uuid), `entryId` (uuid), `memberId` (uuid), `rank` (Int — 1, 2, or 3), `createdAt`, `updatedAt`.
   - `@@unique([awardId, memberId, rank])`
   - `@@unique([awardId, memberId, entryId])`
 - `Upvote`: `id` (uuid), `awardId` (uuid), `entryId` (uuid), `memberId` (uuid), `createdAt`.
   - `@@unique([awardId, entryId, memberId])`
-- `VoteEvent`: `id` (uuid), `memberName` (string snapshot), `memberColor` (string), `awardTitle` (string snapshot), `commanderName` (string snapshot), `action` (string: `rank_1` | `rank_2` | `rank_3` | `unrank` | `upvote` | `remove_upvote`), `createdAt`. Index on `[createdAt]`.
+- `VoteEvent`: `id` (uuid), `memberName` (string snapshot), `memberColor` (string), `awardTitle` (string snapshot), `commanderName` (string snapshot), `action` (string: `rank_1` | `rank_2` | `rank_3` | `unrank` | `unseal` | `withdraw` | `upvote` | `remove_upvote`), `createdAt`. Index on `[createdAt]`.
 
 ## 4. API Contract (all `/api/*`, JSON, zod-validated)
 - `GET /api/bootstrap` → `{ members, awards, entries, recentEvents, totalsByAward }` (or split cleanly; entries include owner info).
 - `POST /api/members` `{ name }` → creates member with next palette color; 409 if name (case-insensitive) already exists.
 - `GET /api/scryfall/autocomplete?q=...` → proxied Scryfall commander/name suggestions (cached, 110ms+ spacing, User-Agent `MTGVote2026/1.0`).
 - `POST /api/entries` `{ actorId, scryfallName, ownerId, deckName?, tagline? }` → resolves card server-side via Scryfall (`/cards/named?exact=...`, handle `card_faces[0]` DFC art), stores Entry. Friendly 400 if not found.
-- `PATCH /api/entries/:id` `{ actorId, ownerId?, deckName?, tagline? }` / `DELETE /api/entries/:id` `{ actorId, adminToken? }` (submitter or admin can delete; cascade removes ballots/upvotes).
+- `PATCH /api/entries/:id` `{ actorId, ownerId?, deckName?, tagline? }` / `DELETE /api/entries/:id` `{ actorId, adminToken? }` (submitter or admin can delete; cascade removes ballots/upvotes/comments). Every serialized `EntryDTO` includes `commentCount: number`.
+- `GET /api/entries/:id/comments` → `{ comments: DeckCommentDTO[] }` ordered newest-first. Server-enforced anonymity: when `isAnonymous === true` and requester is not an authenticated admin, returns `author: null` and never exposes `authorId`; named comments return `author: { name, color }`. When `isAdminAuthenticated()`, includes `realAuthor: { id, name } | null` on every comment for moderation.
+- `POST /api/entries/:id/comments` `{ actorId, kind: "comment"|"funny"|"memorable", isAnonymous: boolean, content: 1..500 trimmed }` → validates entry & actor exist, rejects identical posts by the same member on the same entry within 60s (409), never emits a `VoteEvent`, returns `201` with the public `DeckCommentDTO`.
+- `DELETE /api/entries/:id/comments` `{ commentId, actorId? }` → allowed when `actorId === comment.authorId` or `isAdminAuthenticated()`, else `403`.
 - `PUT /api/awards/:awardId/ballot` `{ actorId, ranks: { "1": entryId|null, "2": entryId|null, "3": entryId|null } }` → transactional replace of voter's Top 3 for that award; removes any conflicting upvotes in same transaction; logs `VoteEvent`s.
+- `DELETE /api/awards/:awardId/ballot` `{ actorId, includeUpvotes?: boolean }` → idempotent transactional ballot unseal/withdrawal for `(awardId, actorId)`: reads existing ballots (and upvotes when `includeUpvotes === true`) to snapshot real commander names into `VoteEvent` (`action: "unseal"` / `"remove_upvote"`), deletes the voter's Top 3 ballots for that award (and standalone Table Salt upvotes only when `includeUpvotes === true`), never affects other voters or awards, automatically re-seals standings when supporter count drops below `AWARD_REVEAL_THRESHOLD` (3), and returns fresh `getAwardResultsData(awardId, actorId)` plus `{ unsealed: true, removedBallots, removedUpvotes }`.
 - `POST /api/awards/:awardId/upvote` `{ actorId, entryId }` / `DELETE /api/awards/:awardId/upvote` `{ actorId, entryId }` → toggles upvote; 409 if entry is in actor's Top 3 for that award.
 - `GET /api/awards/:awardId/results` → `{ award, awardIndex, totalAwards, prevAwardId, nextAwardId, entries, standings (revealed only: voteCount >= 3), sealedCount, revealThreshold, recentEvents (neutral/redacted), viewerBallot, viewerUpvotedEntryIds }`.
 - `GET /api/events?limit=20` → live activity feed.
 - `POST /api/admin/login` `{ pin }` → sets httpOnly `jankies_admin` cookie if pin matches `ADMIN_PIN`; `POST /api/admin/logout` clears it.
-- `PUT /api/admin/awards` `{ awards: [{ id, title, citation, sortOrder }] }` (admin-only); `PATCH /api/admin/entries/:id` (admin-only).
+- `PUT /api/admin/awards` `{ awards: [{ id, title, citation, sortOrder }] }` (admin-only); `PATCH /api/admin/entries/:id` (admin-only); `GET /api/admin/roster` (admin-only: voter attendance roll, raw award oversight, and recent `DeckComment` moderation feed with `realAuthor`).
 
 ## 5. UI Routes & Experience
 - `/` — **The Red Carpet Lobby:**
@@ -59,7 +64,7 @@
 - `/awards/[id]` — **Award Ceremony Stage:**
   - Dramatic spotlight header with award title + citation.
   - Top 3 podium pedestals (gold/silver/bronze) + full nominee gallery of 3D-tilting commander cards (mouse/pointer tilt + gold-foil holo sheen, owner color badge, deck nickname, roast tagline, score breakdown `3/2/1 + ❤️N`).
-  - **Your Ballot** panel: 3 gold-framed slots (🥇/🥈/🥉). Click a card to fill next open slot (or assign/unassign via slot buttons); drag-and-drop reorder on desktop if smooth, tap-to-assign fallback on mobile. Mobile gets a sticky bottom ballot dock. Confetti/tinsel burst + toast on save.
+  - **Your Ballot** panel: 3 gold-framed slots (🥇/🥈/🥉). Click a card to fill next open slot (or assign/unassign via slot buttons); drag-and-drop reorder on desktop if smooth, tap-to-assign fallback on mobile. Mobile gets a sticky bottom ballot dock. Confetti/tinsel burst + toast on save. Once a ballot is sealed (`hadSavedBallot`), both the desktop "Your Ballot" panel and the mobile sticky ballot dock show a visible **🔓 Unseal** control next to the sealed state; clicking it opens a compact inline confirmation popover (no native `confirm`/`alert`) offering **Edit & re-seal** (unlocks picks into draft mode with `RE-SEAL BALLOT` CTA once dirty; canceling/reloading leaves saved state untouched) or **Withdraw ballot** (`DELETE /api/awards/:awardId/ballot`, resets dock to empty draft, shows withdraw toast, never fires confetti) with an optional default-OFF toggle to also remove standalone Table Salt upvotes in that category. Ceremony (`/ceremony`) links sealed categories directly back to `/awards/[id]?unseal=1` with the ballot dock unlocked.
   - **Live Standings** board showing rank movements / scores, updating every ~6s.
   - **Nominate a Commander** dialog: Scryfall autocomplete with card art preview, owner select (default = self), optional deck nickname + roast tagline.
 - `/hall` — **Hall of Jank:** browse/filter all submitted commanders by owner or color identity; edit/delete your own submissions.

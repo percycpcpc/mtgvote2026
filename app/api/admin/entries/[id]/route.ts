@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { serializeEntry } from "@/lib/serializers";
+import { ENTRY_INCLUDE, serializeEntry } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export async function PATCH(
     const updated = await prisma.entry.update({
       where: { id },
       data: parsed.data,
-      include: { owner: true, submittedBy: true },
+      include: ENTRY_INCLUDE,
     });
 
     return NextResponse.json({ entry: serializeEntry(updated) });

@@ -6,7 +6,7 @@ import { useGala } from "./GalaContext";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { DecoDivider, SealedEnvelopeState } from "./Ornaments";
-import type { VoteEventDTO } from "@/lib/types";
+import { dedupeDispatchEvents, describeVoteEvent } from "@/lib/events";
 
 function formatRelativeTime(iso: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
@@ -16,44 +16,6 @@ function formatRelativeTime(iso: string): string {
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
   return `${Math.floor(hrs / 24)}d ago`;
-}
-
-function describeEvent(ev: VoteEventDTO): string {
-  switch (ev.action) {
-    case "rank_1":
-      return "sealed a ballot";
-    case "rank_2":
-    case "rank_3":
-    case "unrank":
-      return "amended a Top 3";
-    case "upvote":
-      return "dropped Table Salt ♥ into the vault";
-    case "remove_upvote":
-      return "retracted a ♥ vote";
-    default:
-      return "updated their ballot";
-  }
-}
-
-function dedupeDispatchEvents(events: VoteEventDTO[]): VoteEventDTO[] {
-  const seen = new Set<string>();
-  const out: VoteEventDTO[] = [];
-  for (const ev of events) {
-    const isBallotAction =
-      ev.action === "rank_1" ||
-      ev.action === "rank_2" ||
-      ev.action === "rank_3" ||
-      ev.action === "unrank";
-    const bucket = Math.floor(Date.parse(ev.createdAt) / 5000);
-    const key = isBallotAction
-      ? `ballot::${ev.memberName}::${ev.awardTitle}::${bucket}`
-      : `${ev.action}::${ev.memberName}::${ev.awardTitle}::${ev.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(ev);
-    if (out.length >= 12) break;
-  }
-  return out;
 }
 
 export function LobbyClient() {
@@ -633,7 +595,7 @@ export function LobbyClient() {
                         {ev.memberName}
                       </span>
                       <span style={{ color: "var(--ink-ivory)" }}>
-                        {describeEvent(ev)}
+                        {describeVoteEvent(ev)}
                       </span>
                       <span style={{ color: "var(--ink-muted)" }}>in</span>
                       <span style={{ color: "var(--gold-champagne)", fontWeight: 600 }}>

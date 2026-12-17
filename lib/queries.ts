@@ -7,6 +7,7 @@ import {
   partitionAwardStandings,
 } from "./scoring";
 import {
+  ENTRY_INCLUDE,
   serializeAward,
   serializeEntry,
   serializeMember,
@@ -49,7 +50,7 @@ export async function getBootstrapData(
       prisma.member.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
       prisma.entry.findMany({
-        include: { owner: true, submittedBy: true },
+        include: ENTRY_INCLUDE,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
       prisma.ballot.findMany(),
@@ -152,7 +153,7 @@ export async function getAwardResultsData(
   const awardRaw = awardsRaw[awardIndex];
   const [entriesRaw, ballots, upvotes, eventsRaw] = await Promise.all([
     prisma.entry.findMany({
-      include: { owner: true, submittedBy: true },
+      include: ENTRY_INCLUDE,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
     prisma.ballot.findMany({ where: { awardId } }),
@@ -220,7 +221,7 @@ export async function getCeremonyData(
       prisma.member.count(),
       prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
       prisma.entry.findMany({
-        include: { owner: true, submittedBy: true },
+        include: ENTRY_INCLUDE,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
       prisma.ballot.findMany(),
@@ -264,6 +265,7 @@ export async function getCeremonyData(
       sealedCount,
       voterCount: voters.size,
       totalPoints,
+      viewerVoted: Boolean(viewerId && voters.has(viewerId)),
     };
   });
 
