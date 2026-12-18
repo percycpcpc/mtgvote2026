@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getHostSession } from "@/lib/host-auth";
 import {
   PLAYER_COOKIE_NAME,
   buildPlayerCookieOptions,
@@ -57,6 +58,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let verifiedUserId: string | null = null;
+    if (ctx && ctx.board.requireVerifiedPlayers) {
+      const hostSession = await getHostSession(request);
+      if (!hostSession) {
+        return NextResponse.json(
+          {
+            error: "PLAYER_VERIFICATION_REQUIRED",
+            message: "Sign in with Discord or email to claim a seat.",
+          },
+          { status: 401, headers: { "Cache-Control": "private, no-store" } }
+        );
+      }
+      verifiedUserId = hostSession.user.id;
+    }
+
     const body = await request.json();
     const parsed = createMemberSchema.safeParse(body);
     if (!parsed.success) {
@@ -107,6 +123,7 @@ export async function POST(request: NextRequest) {
           ...(scope ? { boardId: scope.boardId } : {}),
           name,
           color,
+          ...(verifiedUserId ? { claimedByUserId: verifiedUserId } : {}),
         },
       });
 
@@ -139,6 +156,7 @@ export async function POST(request: NextRequest) {
         ? await createPlayerSession({
             boardId: scope.boardId,
             memberId: createdMember.id,
+            userId: verifiedUserId,
             tx,
           })
         : null;

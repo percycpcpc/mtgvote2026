@@ -5,6 +5,7 @@ interface MockLoginToken {
   id: string;
   email: string;
   tokenHash: string;
+  redirectPath: string | null;
   expiresAt: Date;
   consumedAt: Date | null;
   createdAt: Date;
@@ -35,18 +36,25 @@ const db = vi.hoisted(() => ({
 const prismaMock = vi.hoisted(() => {
   const tx = {
     loginToken: {
-      create: vi.fn(async ({ data }: { data: { email: string; tokenHash: string; expiresAt: Date } }) => {
-        const row: MockLoginToken = {
-          id: `lt-${db.loginTokens.length + 1}`,
-          email: data.email,
-          tokenHash: data.tokenHash,
-          expiresAt: data.expiresAt,
-          consumedAt: null,
-          createdAt: new Date(),
-        };
-        db.loginTokens.push(row);
-        return row;
-      }),
+      create: vi.fn(
+        async ({
+          data,
+        }: {
+          data: { email: string; tokenHash: string; expiresAt: Date; redirectPath?: string | null };
+        }) => {
+          const row: MockLoginToken = {
+            id: `lt-${db.loginTokens.length + 1}`,
+            email: data.email,
+            tokenHash: data.tokenHash,
+            redirectPath: data.redirectPath ?? null,
+            expiresAt: data.expiresAt,
+            consumedAt: null,
+            createdAt: new Date(),
+          };
+          db.loginTokens.push(row);
+          return row;
+        }
+      ),
       count: vi.fn(async ({ where }: { where: { email: string; createdAt: { gte: Date } } }) => {
         return db.loginTokens.filter(
           (t) => t.email === where.email && t.createdAt.getTime() >= where.createdAt.gte.getTime()
@@ -385,5 +393,37 @@ describe("host-auth magic links, hashing, expiry, single-use & rate limits", () 
     ).toBe("https://mtgvote2026.crimsondesign.pro");
     expect(resolveBaseUrl(new NextRequest("http://0.0.0.0:3000/host"))).not.toContain("0.0.0.0");
     vi.unstubAllGlobals();
+  });
+
+  it("round-trips validated redirectPath on LoginToken and rejects unsafe redirect paths", async () => {
+    const validReq = await requestHostMagicLink({
+      email: "player@pod.gg",
+      ip: "198.51.100.77",
+      baseUrl: "http://localhost:3000",
+      redirectPath: "/b/salt-pod/join/invite_abc123",
+    });
+    const rawValid = new URL(validReq.devMagicLink!).searchParams.get("token")!;
+    expect(db.loginTokens[0].redirectPath).toBe("/b/salt-pod/join/invite_abc123");
+
+    const verifiedValid = await verifyAndConsumeMagicLink(rawValid);
+    expect(verifiedValid.ok).toBe(true);
+    if (verifiedValid.ok) {
+      expect(verifiedValid.redirectPath).toBe("/b/salt-pod/join/invite_abc123");
+    }
+
+    const badReq = await requestHostMagicLink({
+      email: "player2@pod.gg",
+      ip: "198.51.100.78",
+      baseUrl: "http://localhost:3000",
+      redirectPath: "https://evil.example/phish",
+    });
+    const rawBad = new URL(badReq.devMagicLink!).searchParams.get("token")!;
+    expect(db.loginTokens[1].redirectPath).toBeNull();
+
+    const verifiedBad = await verifyAndConsumeMagicLink(rawBad);
+    expect(verifiedBad.ok).toBe(true);
+    if (verifiedBad.ok) {
+      expect(verifiedBad.redirectPath).toBeNull();
+    }
   });
 });

@@ -92,6 +92,7 @@ import { hashToken } from "./host-auth";
 import {
   OAUTH_STATE_COOKIE_NAME,
   completeHostOAuthSignIn,
+  signOAuthStateCookie,
   verifyOAuthStateCookie,
 } from "./oauth";
 import { GET as googleStartGet } from "@/app/api/host/auth/google/start/route";
@@ -213,5 +214,30 @@ describe("Host OAuth hooks (Google & Discord)", () => {
     });
     expect(returning.user.id).toBe("u-existing");
     expect(db.sessions).toHaveLength(2);
+  });
+
+  it("preserves safe returnPath in signed OAuth state cookie and strips unsafe origins", () => {
+    process.env.DISCORD_CLIENT_ID = "discord-client-id";
+    process.env.DISCORD_CLIENT_SECRET = "discord-client-secret";
+
+    const signedValid = signOAuthStateCookie({
+      provider: "discord",
+      state: "state-1",
+      codeVerifier: "verifier-1",
+      exp: Date.now() + 60_000,
+      returnPath: "/b/salt-pod/join/tok_123",
+    });
+    const verifiedValid = verifyOAuthStateCookie(signedValid, "discord");
+    expect(verifiedValid?.returnPath).toBe("/b/salt-pod/join/tok_123");
+
+    const signedEvil = signOAuthStateCookie({
+      provider: "discord",
+      state: "state-2",
+      codeVerifier: "verifier-2",
+      exp: Date.now() + 60_000,
+      returnPath: "https://evil.com/steal",
+    });
+    const verifiedEvil = verifyOAuthStateCookie(signedEvil, "discord");
+    expect(verifiedEvil?.returnPath).toBeUndefined();
   });
 });

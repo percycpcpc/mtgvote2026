@@ -86,6 +86,7 @@ export async function GET(request: NextRequest) {
             name: b.name,
             visibility: b.visibility,
             joinMode: b.joinMode,
+            requireVerifiedPlayers: Boolean(b.requireVerifiedPlayers),
             isDefault: b.isDefault,
             createdAt: b.createdAt.toISOString(),
             billing: b.billing
@@ -276,6 +277,7 @@ export async function POST(request: NextRequest) {
           name: created.board.name,
           visibility: created.board.visibility,
           joinMode: created.board.joinMode,
+          requireVerifiedPlayers: Boolean(created.board.requireVerifiedPlayers),
         },
         billing: {
           source: created.billing.source,

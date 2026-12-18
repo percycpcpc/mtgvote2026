@@ -13,11 +13,18 @@ import {
   isDiscordOAuthConfigured,
   verifyOAuthStateCookie,
 } from "@/lib/oauth";
+import { validateSafeReturnPath } from "@/lib/safe-return-path";
 
 export const dynamic = "force-dynamic";
 
-function redirectWithAuthError(request: NextRequest, code: string): NextResponse {
-  const url = new URL(`/host?authError=${encodeURIComponent(code)}`, resolveBaseUrl(request));
+function redirectWithAuthError(
+  request: NextRequest,
+  code: string,
+  returnPath?: string | null
+): NextResponse {
+  const safePath = validateSafeReturnPath(returnPath) ?? "/host";
+  const url = new URL(safePath, resolveBaseUrl(request));
+  url.searchParams.set("authError", code);
   const res = NextResponse.redirect(url, 303);
   res.headers.set("Cache-Control", "private, no-store");
   res.cookies.set(OAUTH_STATE_COOKIE_NAME, "", buildClearOAuthStateCookieOptions());
@@ -29,21 +36,23 @@ export async function GET(request: NextRequest) {
     return redirectWithAuthError(request, "discord_not_configured");
   }
 
+  const rawCookie = request.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
+  const verifiedState = verifyOAuthStateCookie(rawCookie, "discord");
+  const safeReturnPath = validateSafeReturnPath(verifiedState?.returnPath);
+
   const errorParam = request.nextUrl.searchParams.get("error");
   if (errorParam) {
-    return redirectWithAuthError(request, "oauth_canceled");
+    return redirectWithAuthError(request, "oauth_canceled", safeReturnPath);
   }
 
   const code = (request.nextUrl.searchParams.get("code") ?? "").trim();
   const state = (request.nextUrl.searchParams.get("state") ?? "").trim();
   if (!code || !state) {
-    return redirectWithAuthError(request, "oauth_invalid_callback");
+    return redirectWithAuthError(request, "oauth_invalid_callback", safeReturnPath);
   }
 
-  const rawCookie = request.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
-  const verifiedState = verifyOAuthStateCookie(rawCookie, "discord");
   if (!verifiedState || verifiedState.state !== state) {
-    return redirectWithAuthError(request, "oauth_state_mismatch");
+    return redirectWithAuthError(request, "oauth_state_mismatch", safeReturnPath);
   }
 
   try {
@@ -54,7 +63,8 @@ export async function GET(request: NextRequest) {
     });
 
     const signedIn = await completeHostOAuthSignIn(profile);
-    const redirectUrl = new URL("/host", resolveBaseUrl(request));
+    const targetPath = safeReturnPath ?? "/host";
+    const redirectUrl = new URL(targetPath, resolveBaseUrl(request));
     const res = NextResponse.redirect(redirectUrl, 303);
     res.headers.set("Cache-Control", "private, no-store");
     res.cookies.set(OAUTH_STATE_COOKIE_NAME, "", buildClearOAuthStateCookieOptions());
@@ -66,9 +76,9 @@ export async function GET(request: NextRequest) {
     return res;
   } catch (err) {
     if (err instanceof OAuthError) {
-      return redirectWithAuthError(request, err.code.toLowerCase());
+      return redirectWithAuthError(request, err.code.toLowerCase(), safeReturnPath);
     }
     console.error("GET /api/host/auth/discord/callback failed:", err);
-    return redirectWithAuthError(request, "oauth_failed");
+    return redirectWithAuthError(request, "oauth_failed", safeReturnPath);
   }
 }

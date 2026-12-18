@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBoardWriteAccess } from "@/lib/board-context";
+import { z } from "zod";
+import {
+  getBoardWriteAccess,
+  invalidateDefaultBoardSeasonCache,
+} from "@/lib/board-context";
 import { serializeDeckComment } from "@/lib/comments";
 import { getHostSession, getOwnedBoard } from "@/lib/host-auth";
 import { getClaimedMemberIds } from "@/lib/player-auth";
@@ -209,7 +213,8 @@ export async function GET(
       return {
         ...serializeMember(m),
         retiredAt: m.retiredAt ? m.retiredAt.toISOString() : null,
-        isClaimed: claimedSet.has(m.id),
+        isClaimed: claimedSet.has(m.id) || Boolean(m.claimedByUserId),
+        isVerifiedClaim: Boolean(m.claimedByUserId),
         categoriesVoted: awardsVoted.size,
         ownedCount: entriesRaw.filter((e) => e.ownerId === m.id).length,
       };
@@ -247,6 +252,7 @@ export async function GET(
           name: board.name,
           visibility: board.visibility,
           joinMode: board.joinMode,
+          requireVerifiedPlayers: Boolean(board.requireVerifiedPlayers),
           isDefault: board.isDefault,
           createdAt: board.createdAt.toISOString(),
         },
@@ -330,6 +336,103 @@ export async function GET(
     console.error("GET /api/host/boards/[boardId] failed:", err);
     return NextResponse.json(
       { error: "Unable to load board details." },
+      { status: 500 }
+    );
+  }
+}
+
+const updateBoardSettingsSchema = z
+  .object({
+    requireVerifiedPlayers: z.boolean().optional(),
+    joinMode: z.enum(["open_claim", "verified"]).optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.requireVerifiedPlayers !== undefined || data.joinMode !== undefined,
+    { message: "Provide at least one board setting to update." }
+  );
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ boardId: string }> }
+) {
+  try {
+    const session = await getHostSession(request);
+    if (!session) {
+      return NextResponse.json(
+        { error: "Host sign-in required." },
+        { status: 401, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const { boardId } = await context.params;
+    const board = await getOwnedBoard(boardId, session.user.id);
+    if (!board) {
+      return NextResponse.json(
+        { error: "Board not found." },
+        { status: 404, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const parsed = updateBoardSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid board settings payload." },
+        { status: 400, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const updateData: {
+      requireVerifiedPlayers?: boolean;
+      joinMode?: "open_claim" | "verified";
+    } = {};
+    if (parsed.data.requireVerifiedPlayers !== undefined) {
+      updateData.requireVerifiedPlayers = parsed.data.requireVerifiedPlayers;
+    }
+    if (parsed.data.joinMode !== undefined) {
+      updateData.joinMode = parsed.data.joinMode;
+    }
+
+    const updated = await prisma.board.update({
+      where: { id: board.id },
+      data: updateData,
+    });
+
+    if (board.isDefault) {
+      invalidateDefaultBoardSeasonCache();
+    }
+
+    return NextResponse.json(
+      {
+        ok: true,
+        board: {
+          id: updated.id,
+          slug: updated.slug,
+          name: updated.name,
+          visibility: updated.visibility,
+          joinMode: updated.joinMode,
+          requireVerifiedPlayers: Boolean(updated.requireVerifiedPlayers),
+          isDefault: updated.isDefault,
+          createdAt: updated.createdAt.toISOString(),
+        },
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+  } catch (err) {
+    console.error("PATCH /api/host/boards/[boardId] failed:", err);
+    return NextResponse.json(
+      { error: "Unable to update board settings." },
       { status: 500 }
     );
   }

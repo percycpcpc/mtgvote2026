@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { BoardContextNotFoundError, getBoardSeason, getBoardWriteAccess } from "@/lib/board-context";
-import { extractClientIp, hashToken } from "@/lib/host-auth";
+import { extractClientIp, getHostSession, hashToken } from "@/lib/host-auth";
 import {
   PLAYER_COOKIE_NAME,
   buildPlayerCookieOptions,
@@ -81,15 +81,17 @@ export async function GET(
       }
     }
 
-    const [membersRaw, claimedIds, currentMemberId] = await Promise.all([
+    const [membersRaw, claimedIds, currentMemberId, hostSession] = await Promise.all([
       prisma.member.findMany({
         where: { boardId: ctx.board.id, retiredAt: null },
         orderBy: { createdAt: "asc" },
       }),
       getClaimedMemberIds(ctx.board.id, now),
       getPlayerSession(ctx.board.id, request, now),
+      getHostSession(request, now),
     ]);
 
+    const currentUserId = hostSession?.user.id ?? null;
     const claimedSet = new Set(claimedIds);
     const writeAccess = getBoardWriteAccess(ctx.board, ctx.season, now);
 
@@ -100,6 +102,7 @@ export async function GET(
           slug: ctx.board.slug,
           name: ctx.board.name,
           joinMode: ctx.board.joinMode,
+          requireVerifiedPlayers: Boolean(ctx.board.requireVerifiedPlayers),
         },
         season: {
           id: ctx.season.id,
@@ -110,10 +113,26 @@ export async function GET(
         writeAccess,
         invite: inviteInfo,
         currentMemberId,
-        members: membersRaw.map((m) => ({
-          ...serializeMember(m),
-          isClaimed: claimedSet.has(m.id),
-        })),
+        members: membersRaw.map((m) => {
+          const claimedByUserId =
+            (m as { claimedByUserId?: string | null }).claimedByUserId ?? null;
+          const isOwnedByCurrentUser = Boolean(
+            currentUserId && claimedByUserId === currentUserId
+          );
+          const isClaimedByOtherUser = Boolean(
+            claimedByUserId && claimedByUserId !== currentUserId
+          );
+          const hasActiveSession = claimedSet.has(m.id);
+          return {
+            ...serializeMember(m),
+            isClaimed: isOwnedByCurrentUser
+              ? false
+              : isClaimedByOtherUser || hasActiveSession,
+            isOwnedByCurrentUser,
+            isVerifiedBound: Boolean(claimedByUserId),
+            hasActiveSession,
+          };
+        }),
       },
       { headers: { "Cache-Control": "private, no-store" } }
     );
@@ -169,7 +188,22 @@ export async function POST(
     }
 
     const { inviteToken, memberId: requestedMemberId, name: requestedName } = parsed.data;
-    const existingSessionMemberId = await getPlayerSession(ctx.board.id, request, now);
+    const [existingSessionMemberId, verifiedUserSession] = await Promise.all([
+      getPlayerSession(ctx.board.id, request, now),
+      getHostSession(request, now),
+    ]);
+    const verifiedUserId = verifiedUserSession?.user.id ?? null;
+    const requireVerifiedPlayers = Boolean(ctx.board.requireVerifiedPlayers);
+
+    if (requireVerifiedPlayers && !verifiedUserId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_VERIFICATION_REQUIRED",
+          message: "Sign in with Discord or email to claim a seat.",
+        },
+        { status: 401, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
 
     if (!inviteToken && ctx.board.joinMode === "verified") {
       return NextResponse.json(
@@ -182,6 +216,11 @@ export async function POST(
     }
 
     const txResult = await prisma.$transaction(async (tx) => {
+      let inviteToConsume: {
+        id: string;
+        maxUses: number;
+        reservedMemberId: string | null;
+      } | null = null;
       let reservedMemberId: string | null = null;
       let usedInvite = false;
 
@@ -220,45 +259,12 @@ export async function POST(
           };
         }
 
-        // Atomic single-statement consumption (prevents TOCTOU race on maxUses)
-        if (typeof tx.$executeRaw === "function") {
-          const affected = await tx.$executeRaw`
-            UPDATE "Invite"
-            SET "usedCount" = "usedCount" + 1
-            WHERE "id" = ${invite.id}
-              AND "boardId" = ${ctx.board.id}
-              AND "revokedAt" IS NULL
-              AND ("expiresAt" IS NULL OR "expiresAt" > ${now})
-              AND "usedCount" < "maxUses"
-          `;
-          if (Number(affected) !== 1) {
-            return {
-              error: "INVITE_EXHAUSTED",
-              message: "This invite link is no longer available.",
-              status: 410 as const,
-            };
-          }
-        } else {
-          const updated = await tx.invite.updateMany({
-            where: {
-              id: invite.id,
-              boardId: ctx.board.id,
-              revokedAt: null,
-              usedCount: { lt: invite.maxUses },
-            },
-            data: { usedCount: { increment: 1 } },
-          });
-          if (updated.count !== 1) {
-            return {
-              error: "INVITE_EXHAUSTED",
-              message: "This invite link is no longer available.",
-              status: 410 as const,
-            };
-          }
-        }
-
+        inviteToConsume = {
+          id: invite.id,
+          maxUses: invite.maxUses,
+          reservedMemberId: invite.reservedMemberId,
+        };
         reservedMemberId = invite.reservedMemberId;
-        usedInvite = true;
       }
 
       const targetMemberId = reservedMemberId ?? requestedMemberId ?? null;
@@ -274,11 +280,57 @@ export async function POST(
         };
       }
 
+      const consumeInviteAtomically = async (): Promise<
+        | { ok: true }
+        | { error: "INVITE_EXHAUSTED"; message: string; status: 410 }
+      > => {
+        if (!inviteToConsume) return { ok: true };
+        // Atomic single-statement consumption (prevents TOCTOU race on maxUses)
+        if (typeof tx.$executeRaw === "function") {
+          const affected = await tx.$executeRaw`
+            UPDATE "Invite"
+            SET "usedCount" = "usedCount" + 1
+            WHERE "id" = ${inviteToConsume.id}
+              AND "boardId" = ${ctx.board.id}
+              AND "revokedAt" IS NULL
+              AND ("expiresAt" IS NULL OR "expiresAt" > ${now})
+              AND "usedCount" < "maxUses"
+          `;
+          if (Number(affected) !== 1) {
+            return {
+              error: "INVITE_EXHAUSTED",
+              message: "This invite link is no longer available.",
+              status: 410 as const,
+            };
+          }
+        } else {
+          const updated = await tx.invite.updateMany({
+            where: {
+              id: inviteToConsume.id,
+              boardId: ctx.board.id,
+              revokedAt: null,
+              usedCount: { lt: inviteToConsume.maxUses },
+            },
+            data: { usedCount: { increment: 1 } },
+          });
+          if (updated.count !== 1) {
+            return {
+              error: "INVITE_EXHAUSTED",
+              message: "This invite link is no longer available.",
+              status: 410 as const,
+            };
+          }
+        }
+        usedInvite = true;
+        return { ok: true };
+      };
+
       let resolvedMember: {
         id: string;
         boardId: string | null;
         name: string;
         color: string;
+        claimedByUserId?: string | null;
         createdAt: Date;
       };
 
@@ -299,27 +351,55 @@ export async function POST(
           };
         }
 
+        const existingClaimedByUserId =
+          (existingMember as { claimedByUserId?: string | null }).claimedByUserId ?? null;
+        let shouldRevokeExistingSessions = false;
+        let nextClaimedByUserId: string | null | undefined = undefined;
+
         if (reservedMemberId) {
-          // Personal reserved invite recovers the seat by revoking older sessions
-          await tx.playerSession.updateMany({
-            where: {
-              boardId: ctx.board.id,
-              memberId: existingMember.id,
-              revokedAt: null,
-            },
-            data: { revokedAt: now },
-          });
+          // Personal reserved invite recovers/rebinds the seat and revokes older sessions
+          shouldRevokeExistingSessions = true;
+          if (verifiedUserId && (requireVerifiedPlayers || existingClaimedByUserId !== null)) {
+            nextClaimedByUserId = verifiedUserId;
+          } else if (!verifiedUserId && existingClaimedByUserId !== null) {
+            nextClaimedByUserId = null;
+          }
+        } else if (existingClaimedByUserId !== null) {
+          // Verified account-bound seats stay protected even if requireVerifiedPlayers is later turned OFF
+          if (verifiedUserId && existingClaimedByUserId === verifiedUserId) {
+            // Same verified user reclaiming their own seat from a new device
+            shouldRevokeExistingSessions = true;
+          } else {
+            return {
+              error: "MEMBER_ALREADY_CLAIMED",
+              message:
+                "That player seat is already claimed by another verified account. Ask your host for a personal recovery link.",
+              status: 409 as const,
+            };
+          }
+        } else if (requireVerifiedPlayers) {
+          // Unbound seat on a verified-players board: check legacy session claim, then bind to verified user
+          if (existingSessionMemberId !== existingMember.id) {
+            const claimed = await isMemberClaimed(
+              ctx.board.id,
+              existingMember.id,
+              tx,
+              now
+            );
+            if (claimed) {
+              return {
+                error: "MEMBER_ALREADY_CLAIMED",
+                message:
+                  "That player seat is already claimed on another device. Ask your host for a personal recovery link.",
+                status: 409 as const,
+              };
+            }
+          }
+          nextClaimedByUserId = verifiedUserId;
         } else if (existingSessionMemberId !== existingMember.id) {
           if (ctx.board.joinMode === "open_claim") {
-            // Open-claim friend pods allow free seat switching/recovery from a new device.
-            await tx.playerSession.updateMany({
-              where: {
-                boardId: ctx.board.id,
-                memberId: existingMember.id,
-                revokedAt: null,
-              },
-              data: { revokedAt: now },
-            });
+            // Open-claim friend pods (requireVerifiedPlayers === false) allow free seat switching/recovery.
+            shouldRevokeExistingSessions = true;
           } else {
             const claimed = await isMemberClaimed(
               ctx.board.id,
@@ -338,32 +418,58 @@ export async function POST(
           }
         }
 
+        const consumeResult = await consumeInviteAtomically();
+        if ("error" in consumeResult) {
+          return consumeResult;
+        }
+
+        if (shouldRevokeExistingSessions) {
+          await tx.playerSession.updateMany({
+            where: {
+              boardId: ctx.board.id,
+              memberId: existingMember.id,
+              revokedAt: null,
+            },
+            data: { revokedAt: now },
+          });
+        }
+
+        if (
+          nextClaimedByUserId !== undefined &&
+          nextClaimedByUserId !== existingClaimedByUserId
+        ) {
+          resolvedMember = await tx.member.update({
+            where: { id: existingMember.id },
+            data: { claimedByUserId: nextClaimedByUserId },
+          });
+        } else {
+          resolvedMember = existingMember;
+        }
+
         if (typeof tx.seasonMember?.upsert === "function") {
           await tx.seasonMember.upsert({
             where: {
               boardId_seasonId_memberId: {
                 boardId: ctx.board.id,
                 seasonId: ctx.season.id,
-                memberId: existingMember.id,
+                memberId: resolvedMember.id,
               },
             },
             update: {
-              displayName: existingMember.name,
-              color: existingMember.color,
+              displayName: resolvedMember.name,
+              color: resolvedMember.color,
               status: "active",
             },
             create: {
               boardId: ctx.board.id,
               seasonId: ctx.season.id,
-              memberId: existingMember.id,
-              displayName: existingMember.name,
-              color: existingMember.color,
+              memberId: resolvedMember.id,
+              displayName: resolvedMember.name,
+              color: resolvedMember.color,
               status: "active",
             },
           });
         }
-
-        resolvedMember = existingMember;
       } else if (requestedName) {
         const cleanedName = requestedName.trim();
         const duplicateBoardMember = await tx.member.findFirst({
@@ -411,12 +517,20 @@ export async function POST(
           };
         }
 
+        const consumeResult = await consumeInviteAtomically();
+        if ("error" in consumeResult) {
+          return consumeResult;
+        }
+
         const color = pickNextPaletteColor(boardMembers.map((m) => m.color));
         const created = await tx.member.create({
           data: {
             boardId: ctx.board.id,
             name: cleanedName,
             color,
+            ...(requireVerifiedPlayers && verifiedUserId
+              ? { claimedByUserId: verifiedUserId }
+              : {}),
           },
         });
 
@@ -442,9 +556,17 @@ export async function POST(
         };
       }
 
+      const resolvedClaimedByUserId =
+        (resolvedMember as { claimedByUserId?: string | null }).claimedByUserId ?? null;
+      const sessionUserId =
+        verifiedUserId && (requireVerifiedPlayers || resolvedClaimedByUserId === verifiedUserId)
+          ? verifiedUserId
+          : null;
+
       const session = await createPlayerSession({
         boardId: ctx.board.id,
         memberId: resolvedMember.id,
+        userId: sessionUserId,
         tx,
         now,
       });

@@ -6,6 +6,7 @@ interface MockPlayerSession {
   id: string;
   boardId: string;
   memberId: string;
+  userId?: string | null;
   tokenHash: string;
   expiresAt: Date;
   revokedAt: Date | null;
@@ -25,7 +26,13 @@ vi.mock("./prisma", () => ({
         async ({
           data,
         }: {
-          data: { boardId: string; memberId: string; tokenHash: string; expiresAt: Date };
+          data: {
+            boardId: string;
+            memberId: string;
+            userId?: string | null;
+            tokenHash: string;
+            expiresAt: Date;
+          };
         }) => {
           const row: MockPlayerSession = {
             id: `ps-${state.playerSessions.length + 1}`,
@@ -147,5 +154,16 @@ describe("player-auth cookie resolution & cross-board/spoofing rejection", () =>
     if (!crossBoardRes.ok) {
       expect(crossBoardRes.response.status).toBe(401);
     }
+  });
+
+  it("persists optional userId on PlayerSession when created for a verified player", async () => {
+    await createPlayerSession({
+      boardId: "board-alpha",
+      memberId: "member-alpha-1",
+      userId: "user-verified-1",
+      now: NOW,
+    });
+    expect(state.playerSessions).toHaveLength(1);
+    expect(state.playerSessions[0].userId).toBe("user-verified-1");
   });
 });

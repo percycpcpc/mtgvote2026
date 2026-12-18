@@ -12,6 +12,7 @@ interface LifecycleStore {
     disabledAt: Date | null;
     visibility: string;
     joinMode: string;
+    requireVerifiedPlayers: boolean;
     createdAt: Date;
     updatedAt: Date;
   }>;
@@ -499,6 +500,7 @@ function seedLifecycleDb() {
       disabledAt: null,
       visibility: "unlisted",
       joinMode: "open_claim",
+      requireVerifiedPlayers: false,
       createdAt: now,
       updatedAt: now,
     },
@@ -511,6 +513,7 @@ function seedLifecycleDb() {
       disabledAt: null,
       visibility: "unlisted",
       joinMode: "open_claim",
+      requireVerifiedPlayers: false,
       createdAt: now,
       updatedAt: now,
     },

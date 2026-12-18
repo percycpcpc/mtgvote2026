@@ -24,6 +24,7 @@ interface HostBoardItem {
   name: string;
   visibility: string;
   joinMode: string;
+  requireVerifiedPlayers?: boolean;
   isDefault: boolean;
   createdAt: string;
   billing: {

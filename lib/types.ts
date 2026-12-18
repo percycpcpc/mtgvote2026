@@ -161,6 +161,7 @@ export interface BoardSummaryDTO {
   name: string;
   visibility: string;
   joinMode: string;
+  requireVerifiedPlayers: boolean;
   isDefault: boolean;
 }
 

@@ -80,6 +80,7 @@ export async function getPlayerSession(
 export async function createPlayerSession(params: {
   boardId: string;
   memberId: string;
+  userId?: string | null;
   tx?: PrismaOrTx;
   now?: Date;
 }): Promise<{ rawToken: string; expiresAt: Date; sessionId: string }> {
@@ -93,6 +94,7 @@ export async function createPlayerSession(params: {
     data: {
       boardId: params.boardId,
       memberId: params.memberId,
+      ...(params.userId ? { userId: params.userId } : {}),
       tokenHash,
       expiresAt,
     },

@@ -7,6 +7,7 @@ import {
   normalizeEmail,
 } from "./host-auth";
 import { prisma } from "./prisma";
+import { validateSafeReturnPath } from "./safe-return-path";
 
 export type OAuthProvider = "google" | "discord";
 
@@ -79,12 +80,24 @@ export interface OAuthStatePayload {
   state: string;
   codeVerifier: string;
   exp: number;
+  returnPath?: string;
 }
 
 export function signOAuthStateCookie(
   payload: OAuthStatePayload
 ): string {
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const safeReturnPath =
+    payload.returnPath !== undefined
+      ? validateSafeReturnPath(payload.returnPath) ?? undefined
+      : undefined;
+  const sanitizedPayload: OAuthStatePayload = {
+    provider: payload.provider,
+    state: payload.state,
+    codeVerifier: payload.codeVerifier,
+    exp: payload.exp,
+    ...(safeReturnPath ? { returnPath: safeReturnPath } : {}),
+  };
+  const encoded = Buffer.from(JSON.stringify(sanitizedPayload), "utf8").toString("base64url");
   const sig = crypto
     .createHmac("sha256", getStateSigningSecret(payload.provider))
     .update(encoded)
@@ -128,6 +141,13 @@ export function verifyOAuthStateCookie(
     }
     if (nowMs > parsed.exp) {
       return null;
+    }
+    if (parsed.returnPath !== undefined) {
+      const safeReturnPath = validateSafeReturnPath(parsed.returnPath);
+      if (!safeReturnPath) {
+        return null;
+      }
+      return { ...parsed, returnPath: safeReturnPath };
     }
     return parsed;
   } catch {

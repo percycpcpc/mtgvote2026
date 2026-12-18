@@ -5,6 +5,7 @@ import {
   resolveBaseUrl,
   verifyAndConsumeMagicLink,
 } from "@/lib/host-auth";
+import { validateSafeReturnPath } from "@/lib/safe-return-path";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ function renderConfirmHtml(params: { token?: string; error?: string }): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sign in — Jankies Host Studio</title>
+  <title>Sign in — Jankies</title>
   <style>
     @font-face {
       font-family: "Bungee";
@@ -122,13 +123,13 @@ function renderConfirmHtml(params: { token?: string; error?: string }): string {
 </head>
 <body>
   <main class="card">
-    <div class="eyebrow">⚄ JANKIES HOST STUDIO</div>
+    <div class="eyebrow">⚄ JANKIES SIGN-IN</div>
     <h1>CONFIRM SIGN-IN</h1>
     ${
       safeError
         ? `<div class="error" role="alert">${safeError}</div>
-           <p>Request a fresh magic link from the Host Studio sign-in screen.</p>
-           <a class="btn" href="/host">Back to Host Sign-In</a>`
+           <p>Request a fresh magic link from your sign-in screen.</p>
+           <a class="btn" href="/host">Back to Sign-In</a>`
         : `<p>Click below to complete your sign-in. This confirmation step keeps email security scanners from consuming your link.</p>
            <form method="POST" action="/api/host/auth/verify">
              <input type="hidden" name="token" value="${safeToken}" />
@@ -230,12 +231,13 @@ export async function POST(request: NextRequest) {
     }
 
     const cookieOptions = buildHostCookieHeaderOptions(result.expiresAt);
+    const redirectTo = validateSafeReturnPath(result.redirectPath) ?? "/host";
 
     if (isJson) {
       const res = NextResponse.json(
         {
           ok: true,
-          redirectTo: "/host",
+          redirectTo,
           user: {
             id: result.user.id,
             email: result.user.email,
@@ -254,7 +256,7 @@ export async function POST(request: NextRequest) {
       return res;
     }
 
-    const redirectUrl = new URL("/host", resolveBaseUrl(request));
+    const redirectUrl = new URL(redirectTo, resolveBaseUrl(request));
     const res = NextResponse.redirect(redirectUrl, 303);
     res.headers.set("Cache-Control", "private, no-store");
     res.cookies.set(HOST_COOKIE_NAME, result.sessionToken, cookieOptions);

@@ -82,6 +82,7 @@ function serializeBoardSummary(ctx: BoardSeasonContext): BoardSummaryDTO {
     name: ctx.board.name,
     visibility: ctx.board.visibility,
     joinMode: ctx.board.joinMode,
+    requireVerifiedPlayers: Boolean(ctx.board.requireVerifiedPlayers),
     isDefault: ctx.board.isDefault,
   };
 }
@@ -321,6 +322,14 @@ export async function getBootstrapData(
     ? closedSnapshot.overallSealedCount
     : countSealedOverallEntries(rawStandingsByAward, revealedOverallIds);
 
+  const claimedMemberIdSet = new Set(claimedMemberIds);
+  for (const m of membersRaw) {
+    if ("claimedByUserId" in m && m.claimedByUserId) {
+      claimedMemberIdSet.add(m.id);
+    }
+  }
+  const mergedClaimedMemberIds = Array.from(claimedMemberIdSet);
+
   const writeAccess = buildWriteAccessDTO(resolvedCtx);
 
   return {
@@ -339,7 +348,7 @@ export async function getBootstrapData(
       : totalEnvelopesSealed,
     isAdmin,
     viewerMemberId: viewerId ?? null,
-    claimedMemberIds,
+    claimedMemberIds: mergedClaimedMemberIds,
     ...(resolvedCtx
       ? {
           board: serializeBoardSummary(resolvedCtx),

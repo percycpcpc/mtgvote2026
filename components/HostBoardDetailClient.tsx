@@ -26,6 +26,7 @@ interface HostBoardDetailResponse {
     name: string;
     visibility: string;
     joinMode: string;
+    requireVerifiedPlayers: boolean;
     isDefault: boolean;
   };
   billing: {
@@ -91,6 +92,7 @@ interface HostBoardDetailResponse {
     color: string;
     retiredAt: string | null;
     isClaimed: boolean;
+    isVerifiedClaim?: boolean;
     categoriesVoted: number;
     ownedCount: number;
   }>;
@@ -157,12 +159,13 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
   const [draftMonthlyKey, setDraftMonthlyKey] = useState<string>("saltmine");
   const [applyingDraftPreset, setApplyingDraftPreset] = useState(false);
 
-  // Invites state
+  // Invites & player access state
   const [inviteMaxUses, setInviteMaxUses] = useState(30);
   const [inviteReservedMemberId, setInviteReservedMemberId] = useState("");
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [generatedJoinUrl, setGeneratedJoinUrl] = useState<string | null>(null);
   const [copiedJoinUrl, setCopiedJoinUrl] = useState(false);
+  const [savingVerifiedToggle, setSavingVerifiedToggle] = useState(false);
 
   // Roster state
   const [newPlayerName, setNewPlayerName] = useState("");
@@ -516,6 +519,54 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
       await loadBoard();
     } finally {
       setUpdatingReportId(null);
+    }
+  };
+
+  const handleToggleRequireVerifiedPlayers = async () => {
+    if (!data || savingVerifiedToggle) return;
+    const nextValue = !data.board.requireVerifiedPlayers;
+    setSavingVerifiedToggle(true);
+    try {
+      const res = await fetch(`/api/host/boards/${encodeURIComponent(boardId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requireVerifiedPlayers: nextValue }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        board?: { requireVerifiedPlayers: boolean; joinMode: string };
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        showNotice(
+          "error",
+          json.message || json.error || "Unable to update player sign-in requirement."
+        );
+        return;
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              board: {
+                ...prev.board,
+                requireVerifiedPlayers: json.board?.requireVerifiedPlayers ?? nextValue,
+                joinMode: json.board?.joinMode ?? prev.board.joinMode,
+              },
+            }
+          : prev
+      );
+      showNotice(
+        "success",
+        nextValue
+          ? "Verified player sign-in enabled — players must sign in with Discord or email before claiming a seat."
+          : "Verified player sign-in disabled — open seats can be claimed freely. Already-bound seats stay protected unless rebound via a personal recovery link."
+      );
+    } catch {
+      showNotice("error", "Network error while updating board settings.");
+    } finally {
+      setSavingVerifiedToggle(false);
     }
   };
 
@@ -1419,19 +1470,153 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
           </section>
         </div>
 
-        {/* INVITE LINKS CARD */}
+        {/* INVITE LINKS & PLAYER ACCESS CARD */}
         <section
           className="bb-panel bb-panel--pink"
           style={{ padding: "20px" }}
           data-testid="host-invites-card"
         >
           <h2 className="font-display" style={{ margin: "0 0 4px", fontSize: "1.12rem" }}>
-            PLAYER INVITE LINKS
+            PLAYER ACCESS &amp; INVITE LINKS
           </h2>
           <p style={{ margin: "0 0 14px", fontSize: "0.84rem", color: "var(--bb-ink-soft)" }}>
             Generate a revocable chat link for WhatsApp or Discord, or issue a personal one-use
             recovery link reserved for a specific player.
           </p>
+
+          {/* Verified Player Sign-In Toggle */}
+          <div
+            data-testid="verified-players-setting-box"
+            style={{
+              marginBottom: 16,
+              padding: "14px 16px",
+              borderRadius: 4,
+              backgroundColor: "#0e172a",
+              border: data.board.requireVerifiedPlayers
+                ? "2px solid #c3fb56"
+                : "2px solid #0A1020",
+              boxShadow: data.board.requireVerifiedPlayers
+                ? "4px 4px 0 #48e3f5"
+                : "3px 3px 0 #0A1020",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 14,
+            }}
+          >
+            <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                  marginBottom: 4,
+                }}
+              >
+                <span
+                  className="font-display"
+                  style={{
+                    fontSize: "0.86rem",
+                    color: "#f2f6ff",
+                    letterSpacing: "0.02em",
+                  }}
+                >
+                  Require Discord / email sign-in to claim a seat
+                </span>
+                <span
+                  className="font-display"
+                  data-testid="verified-players-status-pill"
+                  style={{
+                    padding: "2px 7px",
+                    borderRadius: 2,
+                    fontSize: "0.62rem",
+                    border: data.board.requireVerifiedPlayers
+                      ? "1px solid #c3fb56"
+                      : "1px solid #48e3f5",
+                    color: data.board.requireVerifiedPlayers ? "#c3fb56" : "#48e3f5",
+                    backgroundColor: "#0A1020",
+                  }}
+                >
+                  {data.board.requireVerifiedPlayers ? "VERIFIED LOGIN ON" : "TRUSTED POD MODE"}
+                </span>
+              </div>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: "0.8rem",
+                  lineHeight: 1.45,
+                  color: "var(--bb-ink-soft)",
+                }}
+              >
+                When enabled, players must sign in with Discord or an email magic link before
+                claiming a seat. Claimed seats bind to the player&apos;s verified account (so
+                they can reclaim their seat on another device), and personal recovery links
+                can rebind a seat to a different account.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={data.board.requireVerifiedPlayers}
+              aria-label="Require Discord / email sign-in to claim a seat"
+              disabled={savingVerifiedToggle}
+              onClick={() => void handleToggleRequireVerifiedPlayers()}
+              data-testid="require-verified-players-toggle"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "8px 14px",
+                borderRadius: 4,
+                border: "2px solid #0A1020",
+                backgroundColor: data.board.requireVerifiedPlayers ? "#c3fb56" : "#1a2842",
+                color: data.board.requireVerifiedPlayers ? "#0e172a" : "#f2f6ff",
+                boxShadow: data.board.requireVerifiedPlayers
+                  ? "3px 3px 0 #ff65a5"
+                  : "3px 3px 0 #48e3f5",
+                fontWeight: 800,
+                fontSize: "0.74rem",
+                cursor: savingVerifiedToggle ? "wait" : "pointer",
+                flexShrink: 0,
+              }}
+              className="font-display"
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 34,
+                  height: 18,
+                  borderRadius: 999,
+                  backgroundColor: data.board.requireVerifiedPlayers ? "#0e172a" : "#0A1020",
+                  border: "1px solid #0A1020",
+                  position: "relative",
+                  display: "inline-block",
+                }}
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    top: 2,
+                    left: data.board.requireVerifiedPlayers ? 17 : 2,
+                    width: 12,
+                    height: 12,
+                    borderRadius: "50%",
+                    backgroundColor: data.board.requireVerifiedPlayers ? "#c3fb56" : "#48e3f5",
+                    transition: "left 0.14s ease",
+                  }}
+                />
+              </span>
+              <span>
+                {savingVerifiedToggle
+                  ? "SAVING..."
+                  : data.board.requireVerifiedPlayers
+                    ? "ON"
+                    : "OFF"}
+              </span>
+            </button>
+          </div>
 
           <form
             onSubmit={handleCreateInvite}
@@ -1669,6 +1854,10 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                       <td style={{ fontSize: "0.82rem" }}>
                         {m.retiredAt ? (
                           <span style={{ color: "var(--bb-ink-muted)" }}>Retired</span>
+                        ) : m.isVerifiedClaim ? (
+                          <span style={{ color: "var(--bb-lime)", fontWeight: 700 }}>
+                            ✓ Verified account bound
+                          </span>
                         ) : m.isClaimed ? (
                           <span style={{ color: "var(--bb-lime)", fontWeight: 700 }}>
                             ✓ Session claimed

@@ -23,6 +23,8 @@ model User {
   createdInvites Invite[]
   closedSeasons  SeasonResult[]
   boardNotes     BoardNote[]
+  claimedMembers Member[]
+  playerSessions PlayerSession[]
 }
 
 model UserSession {
@@ -40,12 +42,13 @@ model UserSession {
 }
 
 model LoginToken {
-  id         String    @id @default(uuid())
-  email      String
-  tokenHash  String    @unique
-  expiresAt  DateTime
-  consumedAt DateTime?
-  createdAt  DateTime  @default(now())
+  id           String    @id @default(uuid())
+  email        String
+  tokenHash    String    @unique
+  redirectPath String?
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
 
   @@index([email])
   @@index([expiresAt])
@@ -56,9 +59,10 @@ model Board {
   slug        String    @unique
   name        String
   ownerUserId String
-  visibility  String    @default("unlisted")
-  joinMode    String    @default("open_claim")
-  isDefault   Boolean   @default(false)
+  visibility             String    @default("unlisted")
+  joinMode               String    @default("open_claim")
+  requireVerifiedPlayers Boolean   @default(false)
+  isDefault              Boolean   @default(false)
   disabledAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -176,6 +180,7 @@ model PlayerSession {
   id        String    @id @default(uuid())
   boardId   String
   memberId  String
+  userId    String?
   tokenHash String    @unique
   expiresAt DateTime
   createdAt DateTime  @default(now())
@@ -183,8 +188,10 @@ model PlayerSession {
 
   board  Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
   member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([boardId, memberId])
+  @@index([userId])
   @@index([expiresAt])
 }
 
@@ -247,14 +254,16 @@ model StripeEvent {
 }
 
 model Member {
-  id        String    @id @default(uuid())
-  boardId   String?
-  name      String
-  color     String
-  retiredAt DateTime?
-  createdAt DateTime  @default(now())
+  id              String    @id @default(uuid())
+  boardId         String?
+  name            String
+  color           String
+  claimedByUserId String?
+  retiredAt       DateTime?
+  createdAt       DateTime  @default(now())
 
   board            Board?          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  claimedByUser    User?           @relation(fields: [claimedByUserId], references: [id], onDelete: SetNull)
   seasonMembers    SeasonMember[]
   reservedInvites  Invite[]
   playerSessions   PlayerSession[]
@@ -270,6 +279,7 @@ model Member {
 
   @@unique([boardId, name])
   @@index([boardId])
+  @@index([boardId, claimedByUserId])
 }
 
 model Award {

@@ -234,7 +234,13 @@ export function GalaProvider({
   // Smooth one-time migration candidate for existing users with legacy localStorage actor
   const legacyCandidate = useMemo(() => {
     if (actorId || !legacyMemberId || !bootstrap) return null;
-    if (bootstrap.board && bootstrap.board.joinMode !== "open_claim") return null;
+    if (
+      bootstrap.board &&
+      (bootstrap.board.joinMode !== "open_claim" ||
+        bootstrap.board.requireVerifiedPlayers)
+    ) {
+      return null;
+    }
     if (bootstrap.writeAccess && !bootstrap.writeAccess.canWrite) return null;
     return bootstrap.members.find((m) => m.id === legacyMemberId) ?? null;
   }, [actorId, legacyMemberId, bootstrap, claimedMemberIds]);
@@ -608,7 +614,10 @@ export function GalaProvider({
         members={bootstrap?.members ?? []}
         currentActorId={actorId}
         claimedMemberIds={claimedMemberIds}
-        freeClaim={bootstrap?.board?.joinMode === "open_claim"}
+        freeClaim={
+          bootstrap?.board?.joinMode === "open_claim" &&
+          !bootstrap?.board?.requireVerifiedPlayers
+        }
         canWrite={canWrite}
         title={pickerPrompt?.title}
         subtitle={pickerPrompt?.subtitle}

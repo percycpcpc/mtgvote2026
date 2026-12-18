@@ -8,6 +8,7 @@ import {
   consumeRateLimit,
   hasRateLimitBucketDelegate,
 } from "./rate-limit";
+import { validateSafeReturnPath } from "./safe-return-path";
 
 export const HOST_COOKIE_NAME = "jankies_host";
 export const LOGIN_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -149,9 +150,9 @@ export async function sendMagicLinkEmail(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const html = `
     <div style="font-family: 'Space Grotesk', system-ui, sans-serif; background:#0e172a; color:#f2f6ff; padding:28px; border-radius:4px;">
-      <h1 style="margin:0 0 12px; color:#48e3f5; font-size:22px;">JANKIES HOST SIGN-IN</h1>
+      <h1 style="margin:0 0 12px; color:#48e3f5; font-size:22px;">JANKIES SIGN-IN</h1>
       <p style="margin:0 0 20px; color:#becde2; line-height:1.5;">
-        Click below to confirm your sign-in to the Jankies Host Studio. This single-use link expires in 15 minutes.
+        Click below to confirm your sign-in to Jankies. This single-use link expires in 15 minutes.
       </p>
       <p style="margin:0 0 22px;">
         <a href="${params.magicLinkUrl}" style="display:inline-block; background:#c3fb56; color:#0e172a; font-weight:800; text-decoration:none; padding:12px 20px; border-radius:4px;">
@@ -164,7 +165,7 @@ export async function sendMagicLinkEmail(params: {
     </div>
   `.trim();
 
-  const text = `Sign in to Jankies Host Studio (single-use, expires in 15 minutes):\n\n${params.magicLinkUrl}\n\nIf you did not request this email, you can ignore it.`;
+  const text = `Sign in to Jankies (single-use, expires in 15 minutes):\n\n${params.magicLinkUrl}\n\nIf you did not request this email, you can ignore it.`;
 
   const res = await fetchFn("https://api.resend.com/emails", {
     method: "POST",
@@ -175,7 +176,7 @@ export async function sendMagicLinkEmail(params: {
     body: JSON.stringify({
       from,
       to: [params.email],
-      subject: "Sign in to Jankies Host Studio",
+      subject: "Sign in to Jankies",
       html,
       text,
     }),
@@ -202,6 +203,7 @@ export async function requestHostMagicLink(params: {
   email: string;
   ip: string;
   baseUrl: string;
+  redirectPath?: string | null;
   now?: Date;
   fetchImpl?: typeof fetch;
 }): Promise<RequestMagicLinkResult> {
@@ -274,12 +276,16 @@ export async function requestHostMagicLink(params: {
   const rawToken = generateOpaqueToken();
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(now.getTime() + LOGIN_TOKEN_TTL_MS);
+  const safeRedirectPath = params.redirectPath
+    ? validateSafeReturnPath(params.redirectPath)
+    : null;
 
   await prisma.loginToken.create({
     data: {
       email: normalized,
       tokenHash,
       expiresAt,
+      ...(safeRedirectPath ? { redirectPath: safeRedirectPath } : {}),
     },
   });
 
@@ -304,6 +310,7 @@ export type VerifyMagicLinkResult =
       user: User;
       sessionToken: string;
       expiresAt: Date;
+      redirectPath: string | null;
     }
   | {
       ok: false;
@@ -343,7 +350,7 @@ export async function verifyAndConsumeMagicLink(
 
     const tokenRow = await tx.loginToken.findUnique({
       where: { tokenHash },
-      select: { email: true },
+      select: { email: true, redirectPath: true },
     });
     if (!tokenRow) {
       return {
@@ -353,6 +360,9 @@ export async function verifyAndConsumeMagicLink(
     }
 
     const email = normalizeEmail(tokenRow.email);
+    const safeRedirectPath = validateSafeReturnPath(
+      (tokenRow as { redirectPath?: string | null }).redirectPath
+    );
     const user = await tx.user.upsert({
       where: { email },
       update: {},
@@ -376,6 +386,7 @@ export async function verifyAndConsumeMagicLink(
       user,
       sessionToken,
       expiresAt,
+      redirectPath: safeRedirectPath,
     };
   });
 }
