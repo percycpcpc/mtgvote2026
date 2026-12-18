@@ -79,6 +79,8 @@ export function CardInspectModal({
   onClose: () => void;
 }) {
   const {
+    bootstrap,
+    boardSlug,
     actorId,
     actor,
     canWrite,
@@ -89,6 +91,8 @@ export function CardInspectModal({
     refreshBootstrap,
     setEntryCommentCount,
   } = useGala();
+
+  const effectiveBoardSlug = boardSlug ?? bootstrap?.board?.slug ?? "2026-jankies";
 
   const [comments, setComments] = useState<DeckCommentDTO[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
@@ -105,6 +109,21 @@ export function CardInspectModal({
   const [ownCommentIds, setOwnCommentIds] = useState<string[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Moderation report state
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: "entry" | "comment";
+    targetId: string;
+    label: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const reportRef = useRef<{
+    target: { targetType: "entry" | "comment"; targetId: string; label: string } | null;
+    reason: string;
+  }>({ target: null, reason: "" });
+  reportRef.current = { target: reportTarget, reason: reportReason };
 
   const tableTalkRef = useRef<HTMLElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +168,9 @@ export function CardInspectModal({
       setDraftAnonymous(false);
       setSubmitError(null);
       setConfirmDeleteId(null);
+      setReportTarget(null);
+      setReportReason("");
+      setReportError(null);
       return;
     }
 
@@ -162,6 +184,9 @@ export function CardInspectModal({
     setDraftAnonymous(false);
     setSubmitError(null);
     setConfirmDeleteId(null);
+    setReportTarget(null);
+    setReportReason("");
+    setReportError(null);
 
     const load = async () => {
       try {
@@ -390,6 +415,77 @@ export function CardInspectModal({
     }
   };
 
+  const executeReport = useCallback(async () => {
+    const current = reportRef.current;
+    if (!current.target) return;
+    const trimmed = current.reason.trim();
+    if (trimmed.length < 3) {
+      setReportError("Enter a brief reason (at least 3 characters).");
+      return;
+    }
+
+    setSubmittingReport(true);
+    setReportError(null);
+    try {
+      const res = await fetch(
+        `/api/b/${encodeURIComponent(effectiveBoardSlug)}/report`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetType: current.target.targetType,
+            targetId: current.target.targetId,
+            reason: trimmed,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        ok?: boolean;
+        alreadyReported?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        setReportError(json.message || json.error || "Unable to submit report.");
+        return;
+      }
+      setReportTarget(null);
+      setReportReason("");
+      setReportError(null);
+      addToast(
+        json.alreadyReported
+          ? "You already reported this item — the board host has it queued."
+          : "Report sent to the board host for review.",
+        "info"
+      );
+    } catch {
+      setReportError("Network error while sending report. Please retry.");
+    } finally {
+      setSubmittingReport(false);
+    }
+  }, [addToast, effectiveBoardSlug]);
+
+  const handleReportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    if (reportReason.trim().length < 3) {
+      setReportError("Enter a brief reason (at least 3 characters).");
+      return;
+    }
+    setReportError(null);
+    if (!actorId) {
+      openProfilePicker({
+        title: "Verify your player badge to report",
+        subtitle: "Claim your seat so the host can prevent spam reports.",
+        onSuccess: () => {
+          void executeReport();
+        },
+      });
+      return;
+    }
+    void executeReport();
+  };
+
   const kindMeta = DECK_COMMENT_KIND_META[draftKind];
   const remainingChars = DECK_COMMENT_MAX_LENGTH - draftContent.length;
   const charCountOver = remainingChars < 0;
@@ -455,16 +551,142 @@ export function CardInspectModal({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                aria-label="Close inspection modal"
-                onClick={onClose}
-                className="bb-btn-secondary"
-                style={{ padding: "6px 11px", fontSize: "0.72rem", flexShrink: 0 }}
-              >
-                Close ×
-              </button>
+              <div style={{ display: "flex", gap: 8, flexShrink: 0, alignItems: "center" }}>
+                <button
+                  type="button"
+                  data-testid="report-entry-btn"
+                  onClick={() => {
+                    setReportError(null);
+                    setReportTarget((prev) =>
+                      prev?.targetType === "entry" && prev.targetId === entry.id
+                        ? null
+                        : {
+                            targetType: "entry",
+                            targetId: entry.id,
+                            label: entry.deckName || entry.commanderName,
+                          }
+                    );
+                  }}
+                  className="bb-btn-danger"
+                  style={{ padding: "6px 10px", fontSize: "0.7rem" }}
+                >
+                  ⚑ REPORT
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close inspection modal"
+                  onClick={onClose}
+                  className="bb-btn-secondary"
+                  style={{ padding: "6px 11px", fontSize: "0.72rem", flexShrink: 0 }}
+                >
+                  Close ×
+                </button>
+              </div>
             </div>
+
+            {reportTarget && (
+              <form
+                onSubmit={handleReportSubmit}
+                data-testid="report-form"
+                style={{
+                  marginBottom: 16,
+                  padding: "12px 14px",
+                  borderRadius: 4,
+                  backgroundColor: "#261224",
+                  border: "2px solid var(--bb-pink)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    marginBottom: 8,
+                  }}
+                >
+                  <strong
+                    className="font-display"
+                    style={{ fontSize: "0.76rem", color: "var(--bb-pink)" }}
+                  >
+                    ⚑ REPORT {reportTarget.targetType === "entry" ? "DECK" : "TABLE TALK"}: {reportTarget.label}
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportTarget(null);
+                      setReportError(null);
+                    }}
+                    className="bb-btn-secondary"
+                    style={{ padding: "3px 8px", fontSize: "0.66rem" }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                  {[
+                    "Inappropriate or offensive content",
+                    "Duplicate or spam submission",
+                    "Wrong pilot / impersonation",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setReportReason(preset);
+                        setReportError(null);
+                      }}
+                      className="bb-btn-secondary"
+                      style={{
+                        padding: "4px 8px",
+                        fontSize: "0.68rem",
+                        borderColor:
+                          reportReason === preset ? "var(--bb-pink)" : undefined,
+                      }}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={reportReason}
+                  onChange={(e) => {
+                    setReportReason(e.target.value);
+                    if (reportError) setReportError(null);
+                  }}
+                  placeholder="Describe why the board host should review this..."
+                  className="bb-textarea"
+                  style={{ marginBottom: 8, fontSize: "0.84rem" }}
+                  data-testid="report-reason-input"
+                />
+                {reportError && (
+                  <p
+                    role="alert"
+                    style={{
+                      margin: "0 0 8px",
+                      color: "var(--bb-pink)",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {reportError}
+                  </p>
+                )}
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button
+                    type="submit"
+                    disabled={submittingReport || reportReason.trim().length < 3}
+                    className="bb-btn-danger"
+                    style={{ padding: "6px 14px", fontSize: "0.72rem" }}
+                    data-testid="submit-report-btn"
+                  >
+                    {submittingReport ? "SENDING REPORT..." : "SUBMIT REPORT"}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Dossier Grid */}
             <div className="card-inspect-grid">
@@ -809,6 +1031,24 @@ export function CardInspectModal({
                             >
                               {formatRelativeCommentTime(item.createdAt)}
                             </time>
+
+                            {!own && (
+                              <button
+                                type="button"
+                                className="table-talk-delete-btn"
+                                data-testid="report-comment-btn"
+                                onClick={() => {
+                                  setReportError(null);
+                                  setReportTarget({
+                                    targetType: "comment",
+                                    targetId: item.id,
+                                    label: item.content.slice(0, 48),
+                                  });
+                                }}
+                              >
+                                Report
+                              </button>
+                            )}
 
                             {own &&
                               (!confirming ? (

@@ -706,6 +706,38 @@ describe("Season Lifecycle: 7-day trial open, paid close idempotency, 3-supporte
     });
   });
 
+  it("opens Season 1 when Stripe Checkout trial already marked User.trialUsedAt, while Crown still requires conversion to paid", async () => {
+    // Simulate Checkout-before-open: webhook recorded the 7-day Stripe trial and consumed the user's one-time trial flag
+    db.users[0].trialUsedAt = T0;
+    db.billings[0].source = "stripe";
+    db.billings[0].effectiveStatus = "trialing";
+    db.billings[0].trialEndsAt = new Date(T0.getTime() + TRIAL_DURATION_MS);
+
+    const opened = await openSeason({
+      boardId: BOARD_1_ID,
+      seasonId: SEASON_1_ID,
+      userId: HOST_USER_ID,
+      now: T0,
+    });
+
+    expect(opened.season.status).toBe("OPEN");
+    expect(opened.trialStarted).toBe(false);
+    expect(opened.billing.source).toBe("stripe");
+    expect(opened.billing.effectiveStatus).toBe("trialing");
+    expect(db.seasonMembers).toHaveLength(3);
+
+    // Crown Winners must still require upgrading from the Stripe trial to an active paid subscription
+    await expect(
+      closeSeasonAndCrownWinners({
+        boardId: BOARD_1_ID,
+        seasonId: SEASON_1_ID,
+        userId: HOST_USER_ID,
+        confirmTitle: "Winter 2026",
+        now: T0,
+      })
+    ).rejects.toMatchObject({ status: 402, code: "PAYMENT_REQUIRED" });
+  });
+
   it("blocks trial user from closing (402), crowns qualified awards while keeping 3-supporter rule after close, and is strictly idempotent", async () => {
     await openSeason({
       boardId: BOARD_1_ID,

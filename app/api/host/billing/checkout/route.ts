@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getHostSession, getOwnedBoard } from "@/lib/host-auth";
+import { getHostSession, resolveBaseUrl } from "@/lib/host-auth";
+import { isStripeCheckoutConfigured, StripeNotConfiguredError } from "@/lib/stripe";
+import {
+  StripeBillingError,
+  createBoardCheckoutSession,
+} from "@/lib/stripe-billing";
 
 export const dynamic = "force-dynamic";
 
@@ -30,30 +35,47 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const board = await getOwnedBoard(parsed.data.boardId, session.user.id);
-    if (!board) {
-      return NextResponse.json({ error: "Board not found." }, { status: 404 });
-    }
-
-    if (!(process.env.STRIPE_SECRET_KEY || "").trim()) {
+    if (!isStripeCheckoutConfigured()) {
       return NextResponse.json(
         {
           error: "STRIPE_NOT_CONFIGURED",
           message:
-            "Stripe Checkout will be activated in Phase 2 ($5/month per board). Contact Percy for early pilot activation.",
+            "Stripe Checkout is not configured on this server yet ($5/month per board). Set STRIPE_SECRET_KEY and STRIPE_PRICE_ID to enable live checkout.",
         },
-        { status: 501 }
+        { status: 501, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 
+    const result = await createBoardCheckoutSession({
+      boardId: parsed.data.boardId,
+      userId: session.user.id,
+      userEmail: session.user.email,
+      userName: session.user.name,
+      baseUrl: resolveBaseUrl(request),
+    });
+
     return NextResponse.json(
       {
-        error: "STRIPE_NOT_CONFIGURED",
-        message: "Stripe Checkout session wiring is scheduled for Phase 2.",
+        ok: true,
+        url: result.url,
+        sessionId: result.sessionId,
+        trialIncluded: result.trialIncluded,
       },
-      { status: 501 }
+      { headers: { "Cache-Control": "private, no-store" } }
     );
   } catch (err) {
+    if (err instanceof StripeNotConfiguredError) {
+      return NextResponse.json(
+        { error: err.code, message: err.message },
+        { status: 501, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+    if (err instanceof StripeBillingError) {
+      return NextResponse.json(
+        { error: err.code, message: err.message },
+        { status: err.status, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
     console.error("POST /api/host/billing/checkout failed:", err);
     return NextResponse.json(
       { error: "Unable to start billing checkout." },

@@ -73,6 +73,23 @@ export function hasPaidActiveSubscription(
   return false;
 }
 
+/**
+ * Returns true when the board already has an unexpired Stripe Checkout trial subscription.
+ * In that case opening Season 1 must not try to claim the one-time local no-card trial again.
+ */
+function hasActiveStripeTrial(
+  billing: BoardBillingLike | null | undefined,
+  now: Date = new Date()
+): boolean {
+  return Boolean(
+    billing &&
+      billing.source === "stripe" &&
+      billing.effectiveStatus === "trialing" &&
+      billing.trialEndsAt &&
+      now.getTime() < billing.trialEndsAt.getTime()
+  );
+}
+
 async function lockRowForUpdate(
   tx: Prisma.TransactionClient,
   table: "BoardBilling" | "Season",
@@ -196,7 +213,7 @@ export async function openSeason(params: {
     let updatedBilling = board.billing;
     let trialStarted = false;
 
-    if (!hasPaidActiveSubscription(board.billing, now)) {
+    if (!hasPaidActiveSubscription(board.billing, now) && !hasActiveStripeTrial(board.billing, now)) {
       if (season.number !== 1) {
         throw new SeasonLifecycleError(
           402,
@@ -432,7 +449,7 @@ export async function closeSeasonAndCrownWinners(params: {
           orderBy: { sortOrder: "asc" },
         }),
         tx.entry.findMany({
-          where: scope,
+          where: { ...scope, hiddenAt: null },
           include: serializers.entryInclude,
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         }),
@@ -444,20 +461,25 @@ export async function closeSeasonAndCrownWinners(params: {
     const smByMemberId = new Map(seasonMembers.map((sm) => [sm.memberId, sm]));
 
     const awards = awardsRaw.map(serializers.serializeAward);
-    const entries: EntryDTO[] = entriesRaw.map((raw) => {
-      const dto = serializers.serializeEntry(raw);
-      const ownerSm = smByMemberId.get(dto.ownerId);
-      const subSm = smByMemberId.get(dto.submittedById);
-      return {
-        ...dto,
-        owner: ownerSm
-          ? { ...dto.owner, name: ownerSm.displayName, color: ownerSm.color }
-          : dto.owner,
-        submittedBy: subSm
-          ? { ...dto.submittedBy, name: subSm.displayName, color: subSm.color }
-          : dto.submittedBy,
-      };
-    });
+    const entries: EntryDTO[] = entriesRaw
+      .filter((raw) => !("hiddenAt" in raw) || raw.hiddenAt == null)
+      .map((raw) => {
+        const dto = serializers.serializeEntry(raw);
+        const ownerSm = smByMemberId.get(dto.ownerId);
+        const subSm = smByMemberId.get(dto.submittedById);
+        return {
+          ...dto,
+          owner: ownerSm
+            ? { ...dto.owner, name: ownerSm.displayName, color: ownerSm.color }
+            : dto.owner,
+          submittedBy: subSm
+            ? { ...dto.submittedBy, name: subSm.displayName, color: subSm.color }
+            : dto.submittedBy,
+        };
+      });
+    const visibleEntryIds = new Set(entries.map((e) => e.id));
+    const visibleBallots = ballots.filter((b) => visibleEntryIds.has(b.entryId));
+    const visibleUpvotes = upvotes.filter((u) => visibleEntryIds.has(u.entryId));
 
     const allVoterIds = new Set<string>();
     const rawStandingsByAward: AwardStandingDTO[][] = [];
@@ -478,8 +500,8 @@ export async function closeSeasonAndCrownWinners(params: {
     }> = [];
 
     for (const award of awards) {
-      const awardBallots = ballots.filter((b) => b.awardId === award.id);
-      const awardUpvotes = upvotes.filter((u) => u.awardId === award.id);
+      const awardBallots = visibleBallots.filter((b) => b.awardId === award.id);
+      const awardUpvotes = visibleUpvotes.filter((u) => u.awardId === award.id);
       const voters = new Set(awardBallots.map((b) => b.memberId));
       for (const v of voters) allVoterIds.add(v);
       for (const u of awardUpvotes) allVoterIds.add(u.memberId);
@@ -529,7 +551,12 @@ export async function closeSeasonAndCrownWinners(params: {
       }
     }
 
-    const overallStandings = computeOverallStandings(entries, awards, ballots, upvotes);
+    const overallStandings = computeOverallStandings(
+      entries,
+      awards,
+      visibleBallots,
+      visibleUpvotes
+    );
     const revealedOverallIds = new Set(overallStandings.map((s) => s.entry.id));
     const overallSealedCount = countSealedOverallEntries(
       rawStandingsByAward,

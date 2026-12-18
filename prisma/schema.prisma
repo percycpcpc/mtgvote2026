@@ -78,6 +78,7 @@ model Board {
   seasonResults  SeasonResult[]
   awardWinners   AwardWinner[]
   stripeEvents   StripeEvent[]
+  contentReports ContentReport[]
 
   @@index([ownerUserId])
   @@index([isDefault])
@@ -261,6 +262,7 @@ model Member {
   upvotes          Upvote[]
   events           VoteEvent[]
   deckComments     DeckComment[]
+  reports          ContentReport[] @relation("MemberReports")
 
   @@unique([boardId, name])
   @@index([boardId])
@@ -305,6 +307,7 @@ model Entry {
   ownerId         String
   submittedById   String
   isDemo          Boolean   @default(false)
+  hiddenAt        DateTime?
   createdAt       DateTime  @default(now())
 
   board        Board?        @relation(fields: [boardId], references: [id], onDelete: Cascade)
@@ -319,6 +322,7 @@ model Entry {
   @@index([ownerId])
   @@index([scryfallId])
   @@index([boardId, seasonId])
+  @@index([boardId, seasonId, hiddenAt])
 }
 
 model Ballot {
@@ -412,4 +416,32 @@ model DeckComment {
   @@index([entryId, createdAt])
   @@index([boardId, seasonId])
   @@index([boardId, seasonId, entryId, createdAt])
+}
+
+model RateLimitBucket {
+  key         String
+  windowStart DateTime
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+  @@index([windowStart])
+}
+
+model ContentReport {
+  id               String    @id @default(uuid())
+  boardId          String
+  reporterMemberId String
+  targetType       String
+  targetId         String
+  reason           String
+  status           String    @default("open")
+  createdAt        DateTime  @default(now())
+  resolvedAt       DateTime?
+
+  board          Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  reporterMember Member @relation("MemberReports", fields: [reporterMemberId], references: [id], onDelete: Cascade)
+
+  @@unique([reporterMemberId, targetType, targetId])
+  @@index([boardId, status, createdAt])
+  @@index([boardId, targetType, targetId])
 }

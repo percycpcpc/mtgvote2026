@@ -29,9 +29,10 @@ export type SerializableAward = Pick<
   artKey?: number | null;
 };
 
-export type SerializableEntry = Omit<Entry, "boardId" | "seasonId"> & {
+export type SerializableEntry = Omit<Entry, "boardId" | "seasonId" | "hiddenAt"> & {
   boardId?: string | null;
   seasonId?: string | null;
+  hiddenAt?: Date | null;
   owner: SerializableMember;
   submittedBy: SerializableMember;
   _count?: { comments: number };
@@ -127,6 +128,9 @@ export function serializeEntry(e: SerializableEntry): EntryDTO {
     ownerId: e.ownerId,
     submittedById: e.submittedById,
     isDemo: e.isDemo,
+    ...(e.hiddenAt !== undefined
+      ? { hiddenAt: e.hiddenAt ? e.hiddenAt.toISOString() : null }
+      : {}),
     createdAt: e.createdAt.toISOString(),
     owner: serializeMember(e.owner),
     submittedBy: serializeMember(e.submittedBy),

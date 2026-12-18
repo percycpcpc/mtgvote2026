@@ -30,6 +30,7 @@ export interface EntryDTO {
   ownerId: string;
   submittedById: string;
   isDemo: boolean;
+  hiddenAt?: string | null;
   createdAt: string;
   owner: MemberDTO;
   submittedBy: MemberDTO;
@@ -180,7 +181,27 @@ export interface WriteAccessDTO {
   source?: string;
   trialEndsAt?: string | null;
   paidThrough?: string | null;
+  graceEndsAt?: string | null;
+  firstFailedAt?: string | null;
   cancelAtPeriodEnd?: boolean;
+}
+
+export type ContentReportTargetType = "entry" | "comment" | "member";
+export type ContentReportStatus = "open" | "dismissed" | "actioned";
+
+export interface ContentReportDTO {
+  id: string;
+  boardId: string;
+  reporterMemberId: string;
+  reporterName: string;
+  targetType: ContentReportTargetType;
+  targetId: string;
+  targetLabel: string;
+  targetHidden?: boolean;
+  reason: string;
+  status: ContentReportStatus;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface BootstrapResponse {

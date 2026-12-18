@@ -69,6 +69,10 @@ export function HostDashboardClient() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<HostUser | null>(null);
   const [boards, setBoards] = useState<HostBoardItem[]>([]);
+  const [oauthProviders, setOauthProviders] = useState<{
+    google: boolean;
+    discord: boolean;
+  }>({ google: false, discord: false });
 
   // Magic-link sign-in state
   const [email, setEmail] = useState("");
@@ -96,7 +100,16 @@ export function HostDashboardClient() {
         setBoards([]);
         return;
       }
-      const meJson = (await meRes.json()) as { user: HostUser | null };
+      const meJson = (await meRes.json()) as {
+        user: HostUser | null;
+        oauthProviders?: { google?: boolean; discord?: boolean };
+      };
+      if (meJson.oauthProviders) {
+        setOauthProviders({
+          google: Boolean(meJson.oauthProviders.google),
+          discord: Boolean(meJson.oauthProviders.discord),
+        });
+      }
       if (!meJson.user) {
         setUser(null);
         setBoards([]);
@@ -124,6 +137,26 @@ export function HostDashboardClient() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const errCode = params.get("authError");
+    if (!errCode) return;
+    const errorMap: Record<string, string> = {
+      oauth_canceled: "OAuth sign-in was canceled. Try again or use an email magic link.",
+      oauth_state_mismatch: "Sign-in session expired. Please start sign-in again.",
+      verified_email_required:
+        "A verified email address on your Google or Discord account is required to sign in.",
+      oauth_account_conflict:
+        "That email address is already linked to a different sign-in provider account.",
+      google_not_configured: "Google sign-in is not configured on this server.",
+      discord_not_configured: "Discord sign-in is not configured on this server.",
+    };
+    setAuthError(
+      errorMap[errCode] ?? "Unable to complete OAuth sign-in. Please try again or use email magic link."
+    );
+  }, []);
 
   const handleRequestMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,6 +387,64 @@ export function HostDashboardClient() {
                 {sendingLink ? "SENDING LINK..." : "SEND SIGN-IN LINK →"}
               </button>
             </form>
+
+            {/* Optional Google / Discord OAuth Sign-In */}
+            <div style={{ marginTop: 18 }}>
+              {oauthProviders.google || oauthProviders.discord ? (
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      marginBottom: 12,
+                      color: "var(--bb-ink-muted)",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      letterSpacing: "0.08em",
+                    }}
+                  >
+                    <span style={{ flex: 1, height: 1, backgroundColor: "var(--bb-border)" }} />
+                    <span>OR CONTINUE WITH</span>
+                    <span style={{ flex: 1, height: 1, backgroundColor: "var(--bb-border)" }} />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {oauthProviders.google && (
+                      <a
+                        href="/api/host/auth/google/start"
+                        className="bb-btn-secondary"
+                        style={{ width: "100%", textAlign: "center" }}
+                        data-testid="oauth-google-btn"
+                      >
+                        Continue with Google →
+                      </a>
+                    )}
+                    {oauthProviders.discord && (
+                      <a
+                        href="/api/host/auth/discord/start"
+                        className="bb-btn-secondary"
+                        style={{ width: "100%", textAlign: "center" }}
+                        data-testid="oauth-discord-btn"
+                      >
+                        Continue with Discord →
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p
+                  data-testid="oauth-not-configured-note"
+                  style={{
+                    margin: 0,
+                    textAlign: "center",
+                    fontSize: "0.76rem",
+                    color: "var(--bb-ink-muted)",
+                  }}
+                >
+                  Google / Discord sign-in not configured — email magic links are active.
+                </p>
+              )}
+            </div>
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>

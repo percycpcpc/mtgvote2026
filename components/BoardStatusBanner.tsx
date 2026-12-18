@@ -49,10 +49,21 @@ export function BoardStatusBanner() {
       writeAccess.effectiveStatus === "trialing" &&
       writeAccess.trialEndsAt
   );
+  const showPastDueBanner = Boolean(
+    writeAccess?.canWrite &&
+      writeAccess.effectiveStatus === "past_due" &&
+      !isSeasonClosed
+  );
 
   const trialDays = daysRemaining(writeAccess?.trialEndsAt);
 
-  if (!legacyCandidate && !showReadOnlyBanner && !showClosedBanner && !showTrialBanner) {
+  if (
+    !legacyCandidate &&
+    !showReadOnlyBanner &&
+    !showClosedBanner &&
+    !showTrialBanner &&
+    !showPastDueBanner
+  ) {
     return null;
   }
 
@@ -188,6 +199,50 @@ export function BoardStatusBanner() {
                   : writeAccess?.reason === "TRIAL_EXPIRED"
                     ? "This board's 7-day free trial has expired. Voting and edits are disabled until the host upgrades."
                     : "This board's subscription is inactive. Voting and edits are disabled; all results remain readable."}
+              </span>
+            </div>
+            <Link
+              href="/host"
+              style={{ color: "var(--bb-cyan)", fontWeight: 700, fontSize: "0.82rem" }}
+            >
+              Host Studio →
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Past-Due 72h Grace Window Notice (generic notice for players) */}
+      {showPastDueBanner && (
+        <div
+          role="status"
+          data-testid="board-past-due-banner"
+          style={{
+            backgroundColor: "#2c2210",
+            borderBottom: "2px solid var(--bb-amber)",
+            padding: "9px 0",
+            fontSize: "0.84rem",
+          }}
+        >
+          <div
+            className="bb-container"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <div>
+              <strong
+                className="font-display"
+                style={{ color: "var(--bb-amber)", marginRight: 8 }}
+              >
+                ⚠ PAYMENT GRACE PERIOD
+              </strong>
+              <span style={{ color: "var(--bb-ink)" }}>
+                This board&rsquo;s renewal needs host attention. Voting remains open during the
+                grace window before archive mode.
               </span>
             </div>
             <Link

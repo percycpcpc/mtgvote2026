@@ -6,6 +6,7 @@ import {
   requestHostMagicLink,
   resolveBaseUrl,
 } from "@/lib/host-auth";
+import { buildRateLimitResponse } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -46,18 +47,9 @@ export async function POST(request: NextRequest) {
     });
 
     if (result.rateLimited) {
-      return NextResponse.json(
-        {
-          error: "Too many sign-in emails requested. Please wait a few minutes and try again.",
-          retryAfterSeconds: result.retryAfterSeconds ?? 900,
-        },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(result.retryAfterSeconds ?? 900),
-            "Cache-Control": "private, no-store",
-          },
-        }
+      return buildRateLimitResponse(
+        result.retryAfterSeconds ?? 900,
+        "Too many sign-in emails requested. Please wait a few minutes and try again."
       );
     }
 

@@ -3,7 +3,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { DECK_COMMENT_KIND_META, formatRelativeCommentTime } from "@/lib/comments";
-import type { AdminDeckCommentDTO, AwardDTO, EntryDTO } from "@/lib/types";
+import type {
+  AdminDeckCommentDTO,
+  AwardDTO,
+  ContentReportDTO,
+  EntryDTO,
+} from "@/lib/types";
 import { AwardHeroBanner } from "./AwardHeroBanner";
 import { DecoDivider, getAwardAccent } from "./Ornaments";
 
@@ -23,7 +28,10 @@ interface HostBoardDetailResponse {
     trialDaysLeft: number | null;
     paidThrough: string | null;
     cancelAtPeriodEnd: boolean;
+    firstFailedAt?: string | null;
     graceEndsAt: string | null;
+    hasStripeCustomer?: boolean;
+    stripeConfigured?: boolean;
     isPaidActive: boolean;
     trialEligible: boolean;
   };
@@ -55,6 +63,8 @@ interface HostBoardDetailResponse {
     claimedMembers: number;
     distinctVoters: number;
     totalEntries: number;
+    hiddenEntriesCount?: number;
+    openReportsCount?: number;
     qualifiedAwards: number;
     totalAwards: number;
     awardPreview: Array<{
@@ -79,6 +89,7 @@ interface HostBoardDetailResponse {
   }>;
   entries: EntryDTO[];
   recentComments: AdminDeckCommentDTO[];
+  reports?: ContentReportDTO[];
   invites: Array<{
     id: string;
     reservedMember: { id: string; name: string; color: string } | null;
@@ -98,6 +109,19 @@ function formatDate(iso: string | null): string {
     month: "short",
     day: "numeric",
     year: "numeric",
+  });
+}
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
   });
 }
 
@@ -142,6 +166,9 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
 
   // Moderation state
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
+  const [togglingEntryId, setTogglingEntryId] = useState<string | null>(null);
+  const [updatingReportId, setUpdatingReportId] = useState<string | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
 
   const loadBoard = useCallback(
     async (seasonIdOverride?: string) => {
@@ -182,6 +209,23 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
     void loadBoard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const billingParam = params.get("billing");
+    if (billingParam === "success") {
+      setBannerNotice({
+        tone: "success",
+        text: "Checkout completed! Confirming payment and syncing your Pro subscription...",
+      });
+    } else if (billingParam === "canceled") {
+      setBannerNotice({
+        tone: "info",
+        text: "Checkout canceled — no charges were made. You can upgrade to Pro ($5/mo) anytime.",
+      });
+    }
+  }, []);
 
   const showNotice = (tone: "success" | "error" | "info", text: string) => {
     setBannerNotice({ tone, text });
@@ -329,11 +373,91 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
         return;
       }
       showNotice(
-        "info",
-        json.message || json.error || "Stripe Checkout will be enabled in Phase 2."
+        res.status === 501 ? "info" : "error",
+        json.message || json.error || "Unable to open Stripe Checkout right now."
       );
     } finally {
       setBillingLoading(false);
+    }
+  };
+
+  const handleBillingPortal = async () => {
+    setPortalLoading(true);
+    try {
+      const res = await fetch("/api/host/billing/portal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardId }),
+      });
+      const json = (await res.json()) as {
+        url?: string;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && json.url) {
+        window.location.href = json.url;
+        return;
+      }
+      showNotice(
+        res.status === 501 ? "info" : "error",
+        json.message || json.error || "Unable to open Stripe Billing Portal."
+      );
+    } finally {
+      setPortalLoading(false);
+    }
+  };
+
+  const handleToggleHideEntry = async (entryId: string, shouldHide: boolean) => {
+    if (!data) return;
+    setTogglingEntryId(entryId);
+    try {
+      const action = shouldHide ? "hide" : "unhide";
+      const res = await fetch(
+        `/api/b/${encodeURIComponent(data.board.slug)}/entries/${encodeURIComponent(entryId)}/${action}`,
+        { method: "POST" }
+      );
+      const json = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        showNotice("error", json.message || json.error || `Unable to ${action} deck.`);
+        return;
+      }
+      showNotice(
+        "info",
+        shouldHide
+          ? "Deck hidden from player voting grids, ballots, results, and ceremony."
+          : "Deck restored to player voting grids and standings."
+      );
+      await loadBoard();
+    } finally {
+      setTogglingEntryId(null);
+    }
+  };
+
+  const handleUpdateReportStatus = async (
+    reportId: string,
+    status: "dismissed" | "actioned"
+  ) => {
+    setUpdatingReportId(reportId);
+    try {
+      const res = await fetch(
+        `/api/host/boards/${encodeURIComponent(boardId)}/reports/${encodeURIComponent(reportId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status }),
+        }
+      );
+      if (!res.ok) {
+        showNotice("error", "Unable to update moderation report.");
+        return;
+      }
+      showNotice(
+        "info",
+        status === "dismissed" ? "Report dismissed." : "Report marked as actioned."
+      );
+      await loadBoard();
+    } finally {
+      setUpdatingReportId(null);
     }
   };
 
@@ -558,6 +682,11 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
     (s) => s.status === "DRAFT" || s.status === "OPEN"
   );
   const canEditAwards = season?.status === "DRAFT" || (season?.status === "OPEN" && data.writeAccess?.canWrite);
+  const openReports = (data.reports ?? []).filter((r) => r.status === "open");
+  const isPastDueGrace =
+    data.billing.effectiveStatus === "past_due" && Boolean(data.writeAccess?.canWrite);
+  const isPastDueFrozen =
+    data.billing.effectiveStatus === "past_due" && !data.writeAccess?.canWrite;
 
   const billingSummaryText =
     data.billing.source === "internal"
@@ -574,9 +703,11 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
             ? `Active · Paid through ${formatDate(data.billing.paidThrough) || "current period"}${
                 data.billing.cancelAtPeriodEnd ? " (canceling at period end)" : ""
               }`
-            : data.billing.effectiveStatus === "past_due"
-              ? `Past Due · Grace ends ${formatDate(data.billing.graceEndsAt) || "soon"}`
-              : `${data.billing.effectiveStatus.toUpperCase()} · Board is read-only`;
+            : isPastDueGrace
+              ? `Past Due · 72h grace ends ${formatDateTime(data.billing.graceEndsAt) || "soon"}`
+              : isPastDueFrozen
+                ? `Past Due · Grace window expired — read-only archive`
+                : `${data.billing.effectiveStatus.toUpperCase()} · Board is read-only archive`;
 
   return (
     <div>
@@ -678,6 +809,48 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
             }}
           >
             {bannerNotice.text}
+          </div>
+        )}
+
+        {isPastDueGrace && (
+          <div
+            role="alert"
+            data-testid="host-past-due-banner"
+            style={{
+              padding: "13px 16px",
+              borderRadius: 4,
+              backgroundColor: "#2c2210",
+              border: "2px solid var(--bb-amber)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div>
+              <div
+                className="font-display"
+                style={{ color: "var(--bb-amber)", fontSize: "0.78rem", marginBottom: 3 }}
+              >
+                ⚠ RENEWAL PAYMENT FAILED · 72-HOUR GRACE ACTIVE
+              </div>
+              <div style={{ fontSize: "0.86rem", color: "var(--bb-ink)" }}>
+                Board freezes to read-only archive at{" "}
+                <strong>{formatDateTime(data.billing.graceEndsAt) || "grace expiry"}</strong>{" "}
+                unless payment is updated.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={portalLoading}
+              onClick={() => void handleBillingPortal()}
+              className="bb-btn-primary"
+              style={{ padding: "8px 14px", fontSize: "0.74rem" }}
+              data-testid="fix-payment-portal-btn"
+            >
+              {portalLoading ? "OPENING PORTAL..." : "Fix payment →"}
+            </button>
           </div>
         )}
 
@@ -805,7 +978,7 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                   className="bb-btn-primary"
                   style={{ padding: "7px 14px", fontSize: "0.72rem" }}
                 >
-                  Upgrade / Manage billing ($5/mo) →
+                  {billingLoading ? "REDIRECTING..." : "Upgrade to Pro ($5/mo) →"}
                 </button>
               </div>
             )}
@@ -853,6 +1026,18 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                   {data.readiness.qualifiedAwards} of {data.readiness.totalAwards} categories
                   have ≥3 distinct supporters. Categories below 3 voters will close as{" "}
                   <em>&ldquo;No winner&rdquo;</em>. Closing is irreversible.
+                  <div
+                    data-testid="lifecycle-entitlement-note"
+                    style={{
+                      marginTop: 6,
+                      fontWeight: 700,
+                      color: data.billing.isPaidActive ? "var(--bb-lime)" : "var(--bb-cyan)",
+                    }}
+                  >
+                    {data.billing.isPaidActive
+                      ? "✓ Pro active — Crown Winners and Season 2+ are unlocked."
+                      : "Upgrade to Pro ($5/mo) to Crown Winners and unlock Season 2+."}
+                  </div>
                 </div>
 
                 <label htmlFor="confirm-close-title" className="bb-label">
@@ -975,7 +1160,7 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
               <h2 className="font-display" style={{ margin: "0 0 8px", fontSize: "1.08rem" }}>
                 {data.billing.source === "internal"
                   ? "INTERNAL SPONSORED"
-                  : data.billing.effectiveStatus.toUpperCase()}
+                  : data.billing.effectiveStatus.replace(/_/g, " ").toUpperCase()}
               </h2>
               <p
                 style={{
@@ -1007,16 +1192,58 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
             </div>
 
             {data.billing.source !== "internal" && (
-              <button
-                type="button"
-                disabled={billingLoading}
-                onClick={() => void handleBillingCheckout()}
-                className="bb-btn-secondary"
-                style={{ width: "100%" }}
-                data-testid="billing-checkout-btn"
-              >
-                {billingLoading ? "OPENING BILLING..." : "Upgrade / Manage billing"}
-              </button>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {!data.billing.isPaidActive ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={billingLoading}
+                      onClick={() => void handleBillingCheckout()}
+                      className="bb-btn-primary"
+                      style={{ width: "100%" }}
+                      data-testid="billing-checkout-btn"
+                    >
+                      {billingLoading
+                        ? "REDIRECTING TO STRIPE..."
+                        : data.billing.effectiveStatus === "canceled" ||
+                            data.billing.effectiveStatus === "expired"
+                          ? "Reactivate Pro ($5/mo) →"
+                          : "Upgrade to Pro ($5/mo) →"}
+                    </button>
+                    {data.billing.hasStripeCustomer && (
+                      <button
+                        type="button"
+                        disabled={portalLoading}
+                        onClick={() => void handleBillingPortal()}
+                        className="bb-btn-secondary"
+                        style={{ width: "100%" }}
+                        data-testid="billing-portal-btn"
+                      >
+                        {portalLoading ? "OPENING PORTAL..." : "Manage billing"}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={portalLoading}
+                    onClick={() => void handleBillingPortal()}
+                    className={
+                      data.billing.effectiveStatus === "past_due"
+                        ? "bb-btn-primary"
+                        : "bb-btn-secondary"
+                    }
+                    style={{ width: "100%" }}
+                    data-testid="billing-portal-btn"
+                  >
+                    {portalLoading
+                      ? "OPENING BILLING PORTAL..."
+                      : data.billing.effectiveStatus === "past_due"
+                        ? "Fix payment in Billing Portal →"
+                        : "Manage billing"}
+                  </button>
+                )}
+              </div>
             )}
           </section>
         </div>
@@ -1514,6 +1741,210 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                 </div>
               );
             })}
+          </div>
+        </section>
+
+        {/* OPEN REPORTS & DECK MODERATION */}
+        <section
+          className="bb-panel bb-panel--pink"
+          style={{ padding: "20px" }}
+          data-testid="host-moderation-section"
+        >
+          <DecoDivider label={`OPEN REPORTS (${openReports.length})`} />
+          <div data-testid="host-open-reports" style={{ marginBottom: 22 }}>
+            {openReports.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--bb-ink-muted)", fontSize: "0.86rem" }}>
+                No open player reports right now. Reports submitted from deck dossiers appear here.
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {openReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    data-testid="host-report-row"
+                    style={{
+                      padding: "11px 14px",
+                      borderRadius: 4,
+                      backgroundColor: "var(--bb-surface-deep)",
+                      border: "1px solid var(--bb-pink)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 10,
+                        marginBottom: 6,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 8,
+                          fontSize: "0.82rem",
+                        }}
+                      >
+                        <span
+                          className="font-display"
+                          style={{
+                            fontSize: "0.66rem",
+                            padding: "2px 7px",
+                            borderRadius: 2,
+                            backgroundColor: "#2b1428",
+                            border: "1px solid var(--bb-pink)",
+                            color: "var(--bb-pink)",
+                          }}
+                        >
+                          {rep.targetType.toUpperCase()}
+                        </span>
+                        <strong style={{ color: "var(--bb-ink)" }}>{rep.targetLabel}</strong>
+                        <span style={{ color: "var(--bb-ink-muted)" }}>
+                          reported by {rep.reporterName} · {formatRelativeCommentTime(rep.createdAt)}
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {rep.targetType === "entry" && (
+                          <button
+                            type="button"
+                            disabled={togglingEntryId === rep.targetId}
+                            onClick={() =>
+                              void handleToggleHideEntry(rep.targetId, !rep.targetHidden)
+                            }
+                            className="bb-btn-danger"
+                            style={{ padding: "4px 10px", fontSize: "0.68rem" }}
+                            data-testid={`report-hide-entry-${rep.targetId}`}
+                          >
+                            {rep.targetHidden ? "Unhide deck" : "Hide deck"}
+                          </button>
+                        )}
+                        {rep.targetType === "comment" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteComment(rep.targetId)}
+                            className="bb-btn-danger"
+                            style={{ padding: "4px 10px", fontSize: "0.68rem" }}
+                          >
+                            Remove note
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={updatingReportId === rep.id}
+                          onClick={() => void handleUpdateReportStatus(rep.id, "dismissed")}
+                          className="bb-btn-secondary"
+                          style={{ padding: "4px 10px", fontSize: "0.68rem" }}
+                          data-testid={`dismiss-report-${rep.id}`}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                    <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--bb-ink-soft)" }}>
+                      &ldquo;{rep.reason}&rdquo;
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <DecoDivider
+            label={`DECK MODERATION · HIDE / UNHIDE (${data.entries.length} DECKS)`}
+          />
+          <div data-testid="host-decks-moderation">
+            {data.entries.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--bb-ink-muted)", fontSize: "0.86rem" }}>
+                No decks nominated in this season yet.
+              </p>
+            ) : (
+              <div className="standings-table-wrap">
+                <table className="standings-table">
+                  <thead>
+                    <tr>
+                      <th>Deck / Commander</th>
+                      <th>Pilot</th>
+                      <th>Visibility</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.entries.map((entry) => {
+                      const isHidden = Boolean(entry.hiddenAt);
+                      return (
+                        <tr
+                          key={entry.id}
+                          data-testid={`host-entry-row-${entry.id}`}
+                          style={{ opacity: isHidden ? 0.72 : 1 }}
+                        >
+                          <td>
+                            <div style={{ fontWeight: 700, color: "var(--bb-ink)" }}>
+                              {entry.deckName || entry.commanderName}
+                            </div>
+                            {entry.deckName && (
+                              <div style={{ fontSize: "0.76rem", color: "var(--bb-ink-muted)" }}>
+                                {entry.commanderName}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="pilot-chip">
+                              <span
+                                className="pilot-dot"
+                                style={{ backgroundColor: entry.owner.color }}
+                              />
+                              {entry.owner.name}
+                            </span>
+                          </td>
+                          <td>
+                            {isHidden ? (
+                              <span
+                                className="font-display"
+                                data-testid={`entry-hidden-badge-${entry.id}`}
+                                style={{
+                                  fontSize: "0.66rem",
+                                  padding: "2px 7px",
+                                  borderRadius: 2,
+                                  backgroundColor: "#2b1428",
+                                  border: "1px solid var(--bb-pink)",
+                                  color: "var(--bb-pink)",
+                                }}
+                              >
+                                HIDDEN
+                              </span>
+                            ) : (
+                              <span style={{ color: "var(--bb-lime)", fontSize: "0.8rem", fontWeight: 700 }}>
+                                Visible
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              disabled={togglingEntryId === entry.id}
+                              onClick={() => void handleToggleHideEntry(entry.id, !isHidden)}
+                              className={isHidden ? "bb-btn-secondary" : "bb-btn-danger"}
+                              style={{ padding: "4px 10px", fontSize: "0.68rem" }}
+                              data-testid={`toggle-hide-entry-${entry.id}`}
+                            >
+                              {togglingEntryId === entry.id
+                                ? "..."
+                                : isHidden
+                                  ? "Unhide"
+                                  : "Hide"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </section>
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { BoardContextNotFoundError, getBoardSeason } from "@/lib/board-context";
+import { extractClientIp } from "@/lib/host-auth";
 import {
   PLAYER_COOKIE_NAME,
   buildPlayerCookieOptions,
@@ -9,6 +10,11 @@ import {
   isMemberClaimed,
 } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
+import {
+  RATE_LIMITS,
+  buildRateLimitResponse,
+  consumeRateLimit,
+} from "@/lib/rate-limit";
 import { enforceBoardWriteAccess } from "@/lib/request-scope";
 import { serializeMember } from "@/lib/serializers";
 
@@ -34,6 +40,21 @@ export async function POST(
 
     const writeError = enforceBoardWriteAccess(ctx, now);
     if (writeError) return writeError;
+
+    const ip = extractClientIp(request);
+    const joinLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.joinBoard.prefix,
+      subject: `${ctx.board.id}:${ip}`,
+      limit: RATE_LIMITS.joinBoard.limit,
+      windowMs: RATE_LIMITS.joinBoard.windowMs,
+      now,
+    });
+    if (!joinLimit.allowed) {
+      return buildRateLimitResponse(
+        joinLimit.retryAfterSeconds,
+        RATE_LIMITS.joinBoard.message
+      );
+    }
 
     if (ctx.board.joinMode !== "open_claim") {
       return NextResponse.json(

@@ -65,6 +65,12 @@ function buildWriteAccessDTO(ctx: BoardSeasonContext | null): WriteAccessDTO | u
     paidThrough: ctx.board.billing?.paidThrough
       ? ctx.board.billing.paidThrough.toISOString()
       : null,
+    graceEndsAt: ctx.board.billing?.graceEndsAt
+      ? ctx.board.billing.graceEndsAt.toISOString()
+      : null,
+    firstFailedAt: ctx.board.billing?.firstFailedAt
+      ? ctx.board.billing.firstFailedAt.toISOString()
+      : null,
     cancelAtPeriodEnd: ctx.board.billing?.cancelAtPeriodEnd ?? false,
   };
 }
@@ -181,7 +187,7 @@ export async function getBootstrapData(
       orderBy: { sortOrder: "asc" },
     }),
     prisma.entry.findMany({
-      where: seasonalWhere,
+      where: { ...(seasonalWhere ?? {}), hiddenAt: null },
       include: serializers.entryInclude,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
@@ -213,7 +219,12 @@ export async function getBootstrapData(
           .map(serializers.serializeMember);
 
   const awards = awardsRaw.map(serializers.serializeAward);
-  const entries = entriesRaw.map(serializers.serializeEntry);
+  const entries = entriesRaw
+    .filter((e) => !("hiddenAt" in e) || e.hiddenAt == null)
+    .map(serializers.serializeEntry);
+  const visibleEntryIds = new Set(entries.map((e) => e.id));
+  const visibleBallots = ballots.filter((b) => visibleEntryIds.has(b.entryId));
+  const visibleUpvotes = upvotes.filter((u) => visibleEntryIds.has(u.entryId));
   const recentEvents = eventsRaw.map(serializers.serializeVoteEvent);
 
   const totalsByAward: Record<string, AwardTotalsDTO> = {};
@@ -226,8 +237,8 @@ export async function getBootstrapData(
   );
 
   for (const award of awards) {
-    const awardBallots = ballots.filter((b) => b.awardId === award.id);
-    const awardUpvotes = upvotes.filter((u) => u.awardId === award.id);
+    const awardBallots = visibleBallots.filter((b) => b.awardId === award.id);
+    const awardUpvotes = visibleUpvotes.filter((u) => u.awardId === award.id);
     const distinctBallotVoters = new Set(awardBallots.map((b) => b.memberId));
     totalEnvelopesSealed += distinctBallotVoters.size;
 
@@ -303,7 +314,7 @@ export async function getBootstrapData(
 
   const overallStandings = closedSnapshot
     ? closedSnapshot.overallStandings
-    : computeOverallStandings(entries, awards, ballots, upvotes);
+    : computeOverallStandings(entries, awards, visibleBallots, visibleUpvotes);
   const overallLeader = overallStandings[0] ?? null;
   const revealedOverallIds = new Set(overallStandings.map((s) => s.entry.id));
   const overallSealedCount = closedSnapshot
@@ -365,7 +376,7 @@ export async function getAwardResultsData(
   const awardRaw = awardsRaw[awardIndex];
   const [entriesRaw, ballots, upvotes, eventsRaw, closedSnapshot] = await Promise.all([
     prisma.entry.findMany({
-      where: seasonalWhere,
+      where: { ...(seasonalWhere ?? {}), hiddenAt: null },
       include: serializers.entryInclude,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
@@ -395,7 +406,12 @@ export async function getAwardResultsData(
     fetchClosedSeasonSnapshot(activeScope, resolvedCtx?.season.status),
   ]);
 
-  const entries = entriesRaw.map(serializers.serializeEntry);
+  const entries = entriesRaw
+    .filter((e) => !("hiddenAt" in e) || e.hiddenAt == null)
+    .map(serializers.serializeEntry);
+  const visibleEntryIds = new Set(entries.map((e) => e.id));
+  const visibleBallots = ballots.filter((b) => visibleEntryIds.has(b.entryId));
+  const visibleUpvotes = upvotes.filter((u) => visibleEntryIds.has(u.entryId));
   const snapAward = closedSnapshot?.awards.find((a) => a.award.id === awardId) ?? null;
 
   let revealed: AwardStandingDTO[];
@@ -410,8 +426,8 @@ export async function getAwardResultsData(
   } else {
     const allStandings = computeAwardStandings(
       entries,
-      ballots,
-      upvotes,
+      visibleBallots,
+      visibleUpvotes,
       awardId,
       viewerId
     );
@@ -424,12 +440,12 @@ export async function getAwardResultsData(
   const viewerUpvotedEntryIds: string[] = [];
 
   if (viewerId) {
-    for (const b of ballots) {
+    for (const b of visibleBallots) {
       if (b.memberId === viewerId && (b.rank === 1 || b.rank === 2 || b.rank === 3)) {
         viewerBallot[String(b.rank) as "1" | "2" | "3"] = b.entryId;
       }
     }
-    for (const u of upvotes) {
+    for (const u of visibleUpvotes) {
       if (u.memberId === viewerId) {
         viewerUpvotedEntryIds.push(u.entryId);
       }
@@ -529,7 +545,7 @@ export async function getCeremonyData(
         orderBy: { sortOrder: "asc" },
       }),
       prisma.entry.findMany({
-        where: seasonalWhere,
+        where: { ...(seasonalWhere ?? {}), hiddenAt: null },
         include: serializers.entryInclude,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
@@ -543,15 +559,20 @@ export async function getCeremonyData(
     ]);
 
   const awards = awardsRaw.map(serializers.serializeAward);
-  const entries = entriesRaw.map(serializers.serializeEntry);
+  const entries = entriesRaw
+    .filter((e) => !("hiddenAt" in e) || e.hiddenAt == null)
+    .map(serializers.serializeEntry);
+  const visibleEntryIds = new Set(entries.map((e) => e.id));
+  const visibleBallots = ballots.filter((b) => visibleEntryIds.has(b.entryId));
+  const visibleUpvotes = upvotes.filter((u) => visibleEntryIds.has(u.entryId));
 
   const allVoterIds = new Set<string>();
   const rawStandingsByAward: AwardStandingDTO[][] = [];
   let totalEnvelopesSealed = 0;
 
   const awardBoards: CeremonyAwardBoard[] = awards.map((award) => {
-    const awardBallots = ballots.filter((b) => b.awardId === award.id);
-    const awardUpvotes = upvotes.filter((u) => u.awardId === award.id);
+    const awardBallots = visibleBallots.filter((b) => b.awardId === award.id);
+    const awardUpvotes = visibleUpvotes.filter((u) => u.awardId === award.id);
     const voters = new Set(awardBallots.map((b) => b.memberId));
     for (const v of voters) allVoterIds.add(v);
     for (const u of awardUpvotes) allVoterIds.add(u.memberId);
@@ -580,7 +601,12 @@ export async function getCeremonyData(
     };
   });
 
-  const overallStandings = computeOverallStandings(entries, awards, ballots, upvotes);
+  const overallStandings = computeOverallStandings(
+    entries,
+    awards,
+    visibleBallots,
+    visibleUpvotes
+  );
   const revealedOverallIds = new Set(overallStandings.map((s) => s.entry.id));
   const overallSealedCount = countSealedOverallEntries(
     rawStandingsByAward,

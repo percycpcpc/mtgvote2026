@@ -4,6 +4,11 @@ import { BoardContextNotFoundError } from "@/lib/board-context";
 import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
 import {
+  RATE_LIMITS,
+  buildRateLimitResponse,
+  consumeRateLimit,
+} from "@/lib/rate-limit";
+import {
   enforceBoardWriteAccess,
   resolveRequestBoardSeason,
 } from "@/lib/request-scope";
@@ -41,7 +46,10 @@ export async function GET(request: NextRequest) {
     const ctx = await resolveRequestBoardSeason(request);
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
     const entries = await prisma.entry.findMany({
-      where: scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : undefined,
+      where: {
+        ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        hiddenAt: null,
+      },
       include: getEntryInclude(scope ?? undefined),
       orderBy: { createdAt: "asc" },
     });
@@ -96,6 +104,19 @@ export async function POST(request: NextRequest) {
 
     const actorId = sessionMemberId;
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
+
+    const nominateLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.nominateMember.prefix,
+      subject: `${scope?.boardId ?? "default"}:${actorId}`,
+      limit: RATE_LIMITS.nominateMember.limit,
+      windowMs: RATE_LIMITS.nominateMember.windowMs,
+    });
+    if (!nominateLimit.allowed) {
+      return buildRateLimitResponse(
+        nominateLimit.retryAfterSeconds,
+        RATE_LIMITS.nominateMember.message
+      );
+    }
 
     const [actor, owner, seasonEntryCount] = await Promise.all([
       prisma.member.findUnique({ where: { id: actorId } }),

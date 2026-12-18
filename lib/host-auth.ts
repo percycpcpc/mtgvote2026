@@ -3,13 +3,18 @@ import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import type { Board, BoardBilling, User, UserSession } from "@prisma/client";
 import { prisma } from "./prisma";
+import {
+  RATE_LIMITS,
+  consumeRateLimit,
+  hasRateLimitBucketDelegate,
+} from "./rate-limit";
 
 export const HOST_COOKIE_NAME = "jankies_host";
 export const LOGIN_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const HOST_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const MAGIC_LINK_RATE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const MAGIC_LINK_MAX_PER_EMAIL = 3;
-export const MAGIC_LINK_MAX_PER_IP = 10;
+export const MAGIC_LINK_MAX_PER_IP = 20;
 export const DEFAULT_EMAIL_FROM = "Jankies <onboarding@resend.dev>";
 
 const emailAttempts = new Map<string, number[]>();
@@ -185,34 +190,66 @@ export async function requestHostMagicLink(params: {
   const now = params.now ?? new Date();
   const normalized = normalizeEmail(params.email);
 
-  // Check in-memory sliding window (both email + IP)
-  const memLimit = checkAndRecordMagicLinkRateLimit({
-    email: normalized,
-    ip: params.ip,
-    nowMs: now.getTime(),
-  });
-  if (!memLimit.allowed) {
-    return {
-      ok: true,
-      rateLimited: true,
-      retryAfterSeconds: memLimit.retryAfterSeconds,
-    };
-  }
-
-  // Also enforce DB-backed 3-per-email-per-15m limit across restarts/replicas
-  if (typeof prisma?.loginToken?.count === "function") {
-    const recentCount = await prisma.loginToken.count({
-      where: {
-        email: normalized,
-        createdAt: { gte: new Date(now.getTime() - MAGIC_LINK_RATE_WINDOW_MS) },
-      },
+  if (hasRateLimitBucketDelegate()) {
+    // Postgres-backed multi-replica rate limits: check IP ceiling first (20/15m), then email (3/15m)
+    const ipLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.loginIp.prefix,
+      subject: (params.ip || "unknown").trim(),
+      limit: RATE_LIMITS.loginIp.limit,
+      windowMs: RATE_LIMITS.loginIp.windowMs,
+      now,
     });
-    if (recentCount >= MAGIC_LINK_MAX_PER_EMAIL) {
+    if (!ipLimit.allowed) {
       return {
         ok: true,
         rateLimited: true,
-        retryAfterSeconds: Math.ceil(MAGIC_LINK_RATE_WINDOW_MS / 1000),
+        retryAfterSeconds: ipLimit.retryAfterSeconds,
       };
+    }
+
+    const emailLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.loginEmail.prefix,
+      subject: normalized,
+      limit: RATE_LIMITS.loginEmail.limit,
+      windowMs: RATE_LIMITS.loginEmail.windowMs,
+      now,
+    });
+    if (!emailLimit.allowed) {
+      return {
+        ok: true,
+        rateLimited: true,
+        retryAfterSeconds: emailLimit.retryAfterSeconds,
+      };
+    }
+  } else {
+    // Fallback for isolated unit tests mocking partial Prisma without RateLimitBucket
+    const memLimit = checkAndRecordMagicLinkRateLimit({
+      email: normalized,
+      ip: params.ip,
+      nowMs: now.getTime(),
+    });
+    if (!memLimit.allowed) {
+      return {
+        ok: true,
+        rateLimited: true,
+        retryAfterSeconds: memLimit.retryAfterSeconds,
+      };
+    }
+
+    if (typeof prisma?.loginToken?.count === "function") {
+      const recentCount = await prisma.loginToken.count({
+        where: {
+          email: normalized,
+          createdAt: { gte: new Date(now.getTime() - MAGIC_LINK_RATE_WINDOW_MS) },
+        },
+      });
+      if (recentCount >= MAGIC_LINK_MAX_PER_EMAIL) {
+        return {
+          ok: true,
+          rateLimited: true,
+          retryAfterSeconds: Math.ceil(MAGIC_LINK_RATE_WINDOW_MS / 1000),
+        };
+      }
     }
   }
 

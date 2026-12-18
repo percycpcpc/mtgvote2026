@@ -11,6 +11,11 @@ import {
 import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
 import {
+  RATE_LIMITS,
+  buildRateLimitResponse,
+  consumeRateLimit,
+} from "@/lib/rate-limit";
+import {
   enforceBoardWriteAccess,
   resolveRequestBoardSeason,
 } from "@/lib/request-scope";
@@ -28,7 +33,7 @@ export async function GET(
 
     const entry = await prisma.entry.findUnique({
       where: { id: entryId },
-      select: { id: true, boardId: true, seasonId: true },
+      select: { id: true, boardId: true, seasonId: true, hiddenAt: true },
     });
 
     if (
@@ -40,25 +45,27 @@ export async function GET(
     }
 
     const targetBoardId = scope?.boardId ?? entry.boardId ?? undefined;
-    const [rows, isAdmin] = await Promise.all([
-      prisma.deckComment.findMany({
-        where: {
-          entryId,
-          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
-        },
-        include: {
-          author: {
-            select: {
-              id: true,
-              name: true,
-              color: true,
-            },
+    const isAdmin = await isAdminAuthenticated(targetBoardId);
+    if (entry.hiddenAt != null && !isAdmin) {
+      return NextResponse.json({ error: "Deck entry not found." }, { status: 404 });
+    }
+
+    const rows = await prisma.deckComment.findMany({
+      where: {
+        entryId,
+        ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+      },
+      include: {
+        author: {
+          select: {
+            id: true,
+            name: true,
+            color: true,
           },
         },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      }),
-      isAdminAuthenticated(targetBoardId),
-    ]);
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
 
     return NextResponse.json(
       {
@@ -128,10 +135,23 @@ export async function POST(
     const actorId = sessionMemberId;
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
+    const commentLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.commentMember.prefix,
+      subject: `${scope?.boardId ?? "default"}:${actorId}`,
+      limit: RATE_LIMITS.commentMember.limit,
+      windowMs: RATE_LIMITS.commentMember.windowMs,
+    });
+    if (!commentLimit.allowed) {
+      return buildRateLimitResponse(
+        commentLimit.retryAfterSeconds,
+        RATE_LIMITS.commentMember.message
+      );
+    }
+
     const [entry, actor] = await Promise.all([
       prisma.entry.findUnique({
         where: { id: entryId },
-        select: { id: true, boardId: true, seasonId: true },
+        select: { id: true, boardId: true, seasonId: true, hiddenAt: true },
       }),
       prisma.member.findUnique({
         where: { id: actorId },
@@ -141,6 +161,7 @@ export async function POST(
 
     if (
       !entry ||
+      entry.hiddenAt != null ||
       (scope &&
         (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))
     ) {

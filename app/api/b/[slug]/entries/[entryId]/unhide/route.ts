@@ -1,0 +1,79 @@
+import { NextRequest, NextResponse } from "next/server";
+import { BoardContextNotFoundError, getBoardSeason } from "@/lib/board-context";
+import { getHostSession } from "@/lib/host-auth";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Owner-only restore endpoint that clears `Entry.hiddenAt` so the entry returns
+ * to player voting grids and live results.
+ */
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ slug: string; entryId: string }> }
+) {
+  try {
+    const session = await getHostSession(request);
+    if (!session) {
+      return NextResponse.json(
+        { error: "Host sign-in required." },
+        { status: 401, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const { slug, entryId } = await context.params;
+    const ctx = await getBoardSeason(slug);
+
+    if (ctx.board.ownerUserId !== session.user.id) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: "Only the board owner may unhide entries." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const entry = await prisma.entry.findUnique({
+      where: { id: entryId },
+      select: { id: true, boardId: true, seasonId: true, hiddenAt: true },
+    });
+
+    if (!entry || entry.boardId !== ctx.board.id) {
+      return NextResponse.json({ error: "Entry not found." }, { status: 404 });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (entry.hiddenAt !== null) {
+        await tx.entry.update({
+          where: { id: entry.id },
+          data: { hiddenAt: null },
+        });
+      }
+
+      if (entry.seasonId && typeof tx.season?.update === "function") {
+        await tx.season.update({
+          where: { id: entry.seasonId },
+          data: { revision: { increment: 1 } },
+        });
+      }
+    });
+
+    return NextResponse.json(
+      {
+        ok: true,
+        entryId: entry.id,
+        hidden: false,
+        hiddenAt: null,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
+  } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
+    console.error("POST /api/b/[slug]/entries/[entryId]/unhide failed:", err);
+    return NextResponse.json(
+      { error: "Unable to restore entry right now." },
+      { status: 500 }
+    );
+  }
+}

@@ -12,7 +12,13 @@ import {
   serializeEntry,
   serializeMember,
 } from "@/lib/serializers";
-import type { AdminDeckCommentDTO } from "@/lib/types";
+import { isStripeCheckoutConfigured } from "@/lib/stripe";
+import type {
+  AdminDeckCommentDTO,
+  ContentReportDTO,
+  ContentReportStatus,
+  ContentReportTargetType,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +68,7 @@ export async function GET(
       ballots,
       upvotes,
       commentsRaw,
+      reportsRaw,
     ] = await Promise.all([
       prisma.member.findMany({
         where: { boardId: board.id },
@@ -109,16 +116,35 @@ export async function GET(
             take: 50,
           })
         : Promise.resolve([]),
+      typeof prisma?.contentReport?.findMany === "function"
+        ? prisma.contentReport.findMany({
+            where: { boardId: board.id },
+            include: {
+              reporterMember: { select: { id: true, name: true } },
+            },
+            orderBy: [{ createdAt: "desc" }],
+            take: 50,
+          })
+        : Promise.resolve([]),
     ]);
 
     const claimedSet = new Set(claimedIds);
     const entries = entriesRaw.map(serializeEntry);
+    const visibleEntries = entries.filter((e) => !e.hiddenAt);
+    const visibleEntryIds = new Set(visibleEntries.map((e) => e.id));
+    const visibleBallots = ballots.filter((b) => visibleEntryIds.has(b.entryId));
+    const visibleUpvotes = upvotes.filter((u) => visibleEntryIds.has(u.entryId));
     const awards = awardsRaw.map(serializeAward);
 
     const awardPreview = awards.map((award) => {
-      const awardBallots = ballots.filter((b) => b.awardId === award.id);
-      const awardUpvotes = upvotes.filter((u) => u.awardId === award.id);
-      const raw = computeAwardStandings(entries, awardBallots, awardUpvotes, award.id);
+      const awardBallots = visibleBallots.filter((b) => b.awardId === award.id);
+      const awardUpvotes = visibleUpvotes.filter((u) => u.awardId === award.id);
+      const raw = computeAwardStandings(
+        visibleEntries,
+        awardBallots,
+        awardUpvotes,
+        award.id
+      );
       const { revealed, sealedCount } = partitionAwardStandings(raw);
       return {
         awardId: award.id,
@@ -130,6 +156,45 @@ export async function GET(
         leaderName: revealed[0]
           ? revealed[0].entry.deckName || revealed[0].entry.commanderName
           : null,
+      };
+    });
+
+    const entryById = new Map(entries.map((e) => [e.id, e]));
+    const commentById = new Map(commentsRaw.map((c) => [c.id, c]));
+    const memberById = new Map(membersRaw.map((m) => [m.id, m]));
+
+    const reports: ContentReportDTO[] = reportsRaw.map((r) => {
+      let targetLabel = r.targetId;
+      let targetHidden: boolean | undefined;
+      if (r.targetType === "entry") {
+        const entry = entryById.get(r.targetId);
+        targetLabel = entry
+          ? `${entry.deckName || entry.commanderName} (${entry.owner.name})`
+          : "Removed or past-season deck";
+        targetHidden = Boolean(entry?.hiddenAt);
+      } else if (r.targetType === "comment") {
+        const comment = commentById.get(r.targetId);
+        targetLabel = comment
+          ? `"${comment.content.slice(0, 72)}${comment.content.length > 72 ? "…" : ""}"`
+          : "Removed Table Talk note";
+      } else if (r.targetType === "member") {
+        const member = memberById.get(r.targetId);
+        targetLabel = member ? member.name : "Unknown player";
+      }
+
+      return {
+        id: r.id,
+        boardId: r.boardId,
+        reporterMemberId: r.reporterMemberId,
+        reporterName: r.reporterMember?.name ?? "Unknown player",
+        targetType: r.targetType as ContentReportTargetType,
+        targetId: r.targetId,
+        targetLabel,
+        ...(targetHidden !== undefined ? { targetHidden } : {}),
+        reason: r.reason,
+        status: r.status as ContentReportStatus,
+        createdAt: r.createdAt.toISOString(),
+        resolvedAt: r.resolvedAt ? r.resolvedAt.toISOString() : null,
       };
     });
 
@@ -187,16 +252,24 @@ export async function GET(
         },
         billing: {
           source: board.billing?.source ?? "trial",
-          effectiveStatus: board.billing?.effectiveStatus ?? "pending",
+          effectiveStatus:
+            board.billing?.effectiveStatus === "pending"
+              ? "pending"
+              : (writeAccess?.effectiveStatus ?? board.billing?.effectiveStatus ?? "pending"),
           trialEndsAt: trialEndsAt ? trialEndsAt.toISOString() : null,
           trialDaysLeft,
           paidThrough: board.billing?.paidThrough
             ? board.billing.paidThrough.toISOString()
             : null,
           cancelAtPeriodEnd: board.billing?.cancelAtPeriodEnd ?? false,
+          firstFailedAt: board.billing?.firstFailedAt
+            ? board.billing.firstFailedAt.toISOString()
+            : null,
           graceEndsAt: board.billing?.graceEndsAt
             ? board.billing.graceEndsAt.toISOString()
             : null,
+          hasStripeCustomer: Boolean(board.billing?.stripeCustomerId),
+          stripeConfigured: isStripeCheckoutConfigured(),
           isPaidActive: hasPaidActiveSubscription(board.billing, now),
           trialEligible: session.user.trialUsedAt === null,
         },
@@ -229,7 +302,9 @@ export async function GET(
           activeMembers: roster.filter((m) => !m.retiredAt).length,
           claimedMembers: roster.filter((m) => !m.retiredAt && m.isClaimed).length,
           distinctVoters: distinctVoters.size,
-          totalEntries: entries.length,
+          totalEntries: visibleEntries.length,
+          hiddenEntriesCount: entries.length - visibleEntries.length,
+          openReportsCount: reports.filter((r) => r.status === "open").length,
           qualifiedAwards: awardPreview.filter((a) => a.qualifiesWinner).length,
           totalAwards: awards.length,
           awardPreview,
@@ -238,6 +313,7 @@ export async function GET(
         roster,
         entries,
         recentComments,
+        reports,
         invites: invitesRaw.map((inv) => ({
           id: inv.id,
           reservedMember: inv.reservedMember,

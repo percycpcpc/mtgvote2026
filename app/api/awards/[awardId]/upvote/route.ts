@@ -5,6 +5,11 @@ import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
 import { getAwardResultsData } from "@/lib/queries";
 import {
+  RATE_LIMITS,
+  buildRateLimitResponse,
+  consumeRateLimit,
+} from "@/lib/rate-limit";
+import {
   enforceBoardWriteAccess,
   resolveRequestBoardSeason,
 } from "@/lib/request-scope";
@@ -61,6 +66,19 @@ export async function POST(
     const actorId = sessionMemberId;
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
+    const voteLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.voteMember.prefix,
+      subject: `${scope?.boardId ?? "default"}:${actorId}`,
+      limit: RATE_LIMITS.voteMember.limit,
+      windowMs: RATE_LIMITS.voteMember.windowMs,
+    });
+    if (!voteLimit.allowed) {
+      return buildRateLimitResponse(
+        voteLimit.retryAfterSeconds,
+        RATE_LIMITS.voteMember.message
+      );
+    }
+
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor, entry] = await Promise.all([
         tx.award.findUnique({ where: { id: awardId } }),
@@ -75,7 +93,11 @@ export async function POST(
       if (scope && actor.boardId && actor.boardId !== scope.boardId) {
         return { error: "Guest profile does not belong to this board.", status: 403 as const };
       }
-      if (!entry || (scope && (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))) {
+      if (
+        !entry ||
+        entry.hiddenAt != null ||
+        (scope && (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))
+      ) {
         return { error: "Nominee entry not found.", status: 404 as const };
       }
 
@@ -231,6 +253,19 @@ export async function DELETE(
 
     const actorId = sessionMemberId;
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
+
+    const voteLimit = await consumeRateLimit({
+      prefix: RATE_LIMITS.voteMember.prefix,
+      subject: `${scope?.boardId ?? "default"}:${actorId}`,
+      limit: RATE_LIMITS.voteMember.limit,
+      windowMs: RATE_LIMITS.voteMember.windowMs,
+    });
+    if (!voteLimit.allowed) {
+      return buildRateLimitResponse(
+        voteLimit.retryAfterSeconds,
+        RATE_LIMITS.voteMember.message
+      );
+    }
 
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor, entry] = await Promise.all([

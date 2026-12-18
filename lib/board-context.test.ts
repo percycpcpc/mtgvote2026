@@ -442,7 +442,7 @@ describe("getDefaultBoardSeason & getBoardSeason", () => {
     );
     expect(prismaMocks.entry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { boardId: "b-custom", seasonId: "s-custom" },
+        where: { boardId: "b-custom", seasonId: "s-custom", hiddenAt: null },
       })
     );
 

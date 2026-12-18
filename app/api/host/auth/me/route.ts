@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getHostSession } from "@/lib/host-auth";
+import { getConfiguredOAuthProviders } from "@/lib/oauth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
+    const oauthProviders = getConfiguredOAuthProviders();
     const session = await getHostSession(request);
     if (!session) {
       return NextResponse.json(
-        { user: null },
+        { user: null, oauthProviders },
         { headers: { "Cache-Control": "private, no-store" } }
       );
     }
@@ -23,6 +25,7 @@ export async function GET(request: NextRequest) {
             ? session.user.trialUsedAt.toISOString()
             : null,
         },
+        oauthProviders,
       },
       { headers: { "Cache-Control": "private, no-store" } }
     );
