@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   HOST_COOKIE_NAME,
   buildHostCookieHeaderOptions,
+  resolveBaseUrl,
   verifyAndConsumeMagicLink,
 } from "@/lib/host-auth";
 
@@ -253,7 +254,7 @@ export async function POST(request: NextRequest) {
       return res;
     }
 
-    const redirectUrl = new URL("/host", request.url);
+    const redirectUrl = new URL("/host", resolveBaseUrl(request));
     const res = NextResponse.redirect(redirectUrl, 303);
     res.headers.set("Cache-Control", "private, no-store");
     res.cookies.set(HOST_COOKIE_NAME, result.sessionToken, cookieOptions);

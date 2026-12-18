@@ -17,7 +17,7 @@ import {
 export const dynamic = "force-dynamic";
 
 function redirectWithAuthError(request: NextRequest, code: string): NextResponse {
-  const url = new URL(`/host?authError=${encodeURIComponent(code)}`, request.url);
+  const url = new URL(`/host?authError=${encodeURIComponent(code)}`, resolveBaseUrl(request));
   const res = NextResponse.redirect(url, 303);
   res.headers.set("Cache-Control", "private, no-store");
   res.cookies.set(OAUTH_STATE_COOKIE_NAME, "", buildClearOAuthStateCookieOptions());
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
     });
 
     const signedIn = await completeHostOAuthSignIn(profile);
-    const redirectUrl = new URL("/host", request.url);
+    const redirectUrl = new URL("/host", resolveBaseUrl(request));
     const res = NextResponse.redirect(redirectUrl, 303);
     res.headers.set("Cache-Control", "private, no-store");
     res.cookies.set(OAUTH_STATE_COOKIE_NAME, "", buildClearOAuthStateCookieOptions());

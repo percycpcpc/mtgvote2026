@@ -154,6 +154,7 @@ import {
   normalizeEmail,
   requestHostMagicLink,
   resetMagicLinkRateLimiter,
+  resolveBaseUrl,
   verifyAndConsumeMagicLink,
 } from "./host-auth";
 import { GET as verifyGet, POST as verifyPost } from "@/app/api/host/auth/verify/route";
@@ -339,5 +340,50 @@ describe("host-auth magic links, hashing, expiry, single-use & rate limits", () 
       })
     );
     expect(res.status).toBe(410);
+  });
+
+  it("resolveBaseUrl and form POST verify never redirect to 0.0.0.0 in Next standalone", async () => {
+    process.env.APP_URL = "https://mtgvote2026.crimsondesign.pro";
+    process.env.EMAIL_FROM = "Jankies <login@jankies.test>";
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ id: "email-1" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const reqRes = await requestHostMagicLink({
+      email: "standalone@pod.gg",
+      ip: "203.0.113.50",
+      baseUrl: resolveBaseUrl(
+        new NextRequest("http://0.0.0.0:3000/api/host/auth/request", {
+          headers: { host: "mtgvote2026.crimsondesign.pro" },
+        })
+      ),
+    });
+    const rawToken = new URL(reqRes.devMagicLink!).searchParams.get("token")!;
+
+    const standaloneReq = new NextRequest(
+      "http://0.0.0.0:3000/api/host/auth/verify",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: rawToken }).toString(),
+      }
+    );
+    const res = await verifyPost(standaloneReq);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("https://mtgvote2026.crimsondesign.pro/host");
+
+    // Fallback order when APP_URL is unset
+    delete process.env.APP_URL;
+    process.env.RAILWAY_PUBLIC_DOMAIN = "custom.up.railway.app";
+    expect(resolveBaseUrl()).toBe("https://custom.up.railway.app");
+    delete process.env.RAILWAY_PUBLIC_DOMAIN;
+    expect(
+      resolveBaseUrl(
+        new NextRequest("http://0.0.0.0:3000/host", {
+          headers: { "x-forwarded-host": "mtgvote2026.crimsondesign.pro", "x-forwarded-proto": "https" },
+        })
+      )
+    ).toBe("https://mtgvote2026.crimsondesign.pro");
+    expect(resolveBaseUrl(new NextRequest("http://0.0.0.0:3000/host"))).not.toContain("0.0.0.0");
+    vi.unstubAllGlobals();
   });
 });

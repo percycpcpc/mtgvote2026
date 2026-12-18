@@ -105,10 +105,28 @@ export function resolveBaseUrl(request?: NextRequest): string {
   if (envUrl) {
     return envUrl.replace(/\/+$/, "");
   }
-  if (request) {
-    return request.nextUrl.origin.replace(/\/+$/, "");
+  const railwayDomain = (process.env.RAILWAY_PUBLIC_DOMAIN || "").trim();
+  if (railwayDomain) {
+    return `https://${railwayDomain.replace(/\/+$/, "")}`;
   }
-  return "http://localhost:3000";
+  if (request) {
+    const forwardedHost = (
+      request.headers.get("x-forwarded-host") ||
+      request.headers.get("host") ||
+      ""
+    ).trim();
+    if (forwardedHost && !forwardedHost.startsWith("0.0.0.0")) {
+      const proto = (request.headers.get("x-forwarded-proto") || "https").split(",")[0]!.trim();
+      return `${proto}://${forwardedHost}`.replace(/\/+$/, "");
+    }
+    const origin = request.nextUrl.origin.replace(/\/+$/, "");
+    if (!origin.includes("0.0.0.0")) {
+      return origin;
+    }
+  }
+  return process.env.NODE_ENV === "production"
+    ? "https://mtgvote2026.crimsondesign.pro"
+    : "http://localhost:3000";
 }
 
 export async function sendMagicLinkEmail(params: {
