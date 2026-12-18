@@ -3,6 +3,15 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { buildBoardJoinReturnPath, validateSafeReturnPath } from "./safe-return-path";
+import {
+  buildDiscordStartUrl,
+  buildJoinPreviewUrl,
+  buildJoinRequestBody,
+  buildMagicLinkRequestBody,
+  fetchVerifiedPlayerSession,
+  resolvePlayerAuthErrorMessage,
+  signOutVerifiedPlayer,
+} from "./verified-player-client";
 
 interface MockUser {
   id: string;
@@ -540,6 +549,7 @@ import { GET as playerDiscordStartGet } from "@/app/api/b/[slug]/auth/discord/st
 import { GET as discordCallbackGet } from "@/app/api/host/auth/discord/callback/route";
 import { POST as hostVerifyPost } from "@/app/api/host/auth/verify/route";
 import { PATCH as patchHostBoard } from "@/app/api/host/boards/[boardId]/route";
+import * as joinPageMod from "@/app/b/[slug]/join/page";
 
 const HOST_USER_ID = "11111111-1111-4111-8111-111111111111";
 const USER_A_ID = "22222222-2222-4222-8222-222222222222";
@@ -1156,11 +1166,12 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
     expect(anonSession.headers.get("cache-control")).toBe("private, no-store");
     expect(await anonSession.json()).toEqual({
       user: null,
-      providers: { discord: false },
+      providers: { discord: false, email: false },
     });
 
     process.env.DISCORD_CLIENT_ID = "id";
     process.env.DISCORD_CLIENT_SECRET = "secret";
+    process.env.RESEND_API_KEY = "re_test_key";
     const authedSession = await playerSessionGet(
       reqWith("https://jankies.test/api/b/verified-pod/auth/session", "GET", {
         cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
@@ -1175,7 +1186,7 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
         name: "Alex",
         imageUrl: "https://cdn.discordapp.com/avatars/1/a.png",
       },
-      providers: { discord: true },
+      providers: { discord: true, email: true },
     });
 
     // PATCH board settings: unauthenticated -> 401
@@ -1256,5 +1267,134 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
     expect(sql).toContain("ON DELETE SET NULL ON UPDATE CASCADE");
     expect(sql).toContain("Member_boardId_claimedByUserId_idx");
     expect(sql).toContain("PlayerSession_userId_idx");
+  });
+
+  it("Phase 4B: supports /b/[slug]/join without invite token (return path, page module, metadata, and API flows)", async () => {
+    expect(buildBoardJoinReturnPath("percylgs")).toBe("/b/percylgs/join");
+    expect(buildBoardJoinReturnPath("percylgs", "")).toBe("/b/percylgs/join");
+    expect(buildBoardJoinReturnPath("percylgs", null)).toBe("/b/percylgs/join");
+
+    // Verify /b/[slug]/join/page.tsx exists and exports component, dynamic flag, and generateMetadata
+    expect(typeof joinPageMod.default).toBe("function");
+    expect(joinPageMod.dynamic).toBe("force-dynamic");
+    expect(typeof joinPageMod.generateMetadata).toBe("function");
+
+    const knownMeta = await joinPageMod.generateMetadata({
+      params: Promise.resolve({ slug: "verified-pod" }),
+    });
+    expect(knownMeta.title).toBe("Join Verified Pod — Jankies");
+
+    const fallbackMeta = await joinPageMod.generateMetadata({
+      params: Promise.resolve({ slug: "percylgs" }),
+    });
+    expect(fallbackMeta.title).toBe("Join percylgs — Jankies");
+
+    // GET /api/b/verified-pod/join without inviteToken returns invite: null and full roster
+    const joinNoTokenRes = await joinGet(
+      reqWith("https://jankies.test/api/b/verified-pod/join", "GET"),
+      { params: Promise.resolve({ slug: "verified-pod" }) }
+    );
+    expect(joinNoTokenRes.status).toBe(200);
+    const joinNoTokenJson = await joinNoTokenRes.json();
+    expect(joinNoTokenJson.invite).toBeNull();
+    expect(joinNoTokenJson.board.requireVerifiedPlayers).toBe(true);
+    expect(joinNoTokenJson.members).toHaveLength(2);
+
+    // POST /api/b/verified-pod/auth/request without inviteToken stores /b/verified-pod/join redirectPath
+    const magicNoTokenRes = await playerAuthRequestPost(
+      reqWith("https://jankies.test/api/b/verified-pod/auth/request", "POST", {
+        body: { email: "lobby-player@pod.gg" },
+      }),
+      { params: Promise.resolve({ slug: "verified-pod" }) }
+    );
+    expect(magicNoTokenRes.status).toBe(200);
+    expect(db.loginTokens[0]?.redirectPath).toBe("/b/verified-pod/join");
+
+    // GET /api/b/verified-pod/auth/discord/start without inviteToken signs returnPath = /b/verified-pod/join
+    process.env.DISCORD_CLIENT_ID = "disc-client-123";
+    process.env.DISCORD_CLIENT_SECRET = "disc-secret-456";
+    const discordNoTokenRes = await playerDiscordStartGet(
+      new NextRequest("https://jankies.test/api/b/verified-pod/auth/discord/start"),
+      { params: Promise.resolve({ slug: "verified-pod" }) }
+    );
+    expect(discordNoTokenRes.status).toBe(302);
+    const stateCookie = discordNoTokenRes.cookies.get(OAUTH_STATE_COOKIE_NAME)?.value;
+    expect(verifyOAuthStateCookie(stateCookie, "discord")?.returnPath).toBe(
+      "/b/verified-pod/join"
+    );
+  });
+
+  it("Phase 4B: verified-player client helpers build token-optional URLs/bodies, refresh sessions, and sign out both host & player cookies", async () => {
+    expect(buildDiscordStartUrl("percylgs")).toBe("/api/b/percylgs/auth/discord/start");
+    expect(buildDiscordStartUrl("percylgs", "   ")).toBe(
+      "/api/b/percylgs/auth/discord/start"
+    );
+    expect(buildDiscordStartUrl("percylgs", "tok_123")).toBe(
+      "/api/b/percylgs/auth/discord/start?inviteToken=tok_123"
+    );
+
+    expect(buildJoinPreviewUrl("percylgs")).toBe("/api/b/percylgs/join");
+    expect(buildJoinPreviewUrl("percylgs", "tok_123")).toBe(
+      "/api/b/percylgs/join?inviteToken=tok_123"
+    );
+
+    expect(buildJoinRequestBody({ memberId: SEAT_ALEX_ID }, "")).toEqual({
+      memberId: SEAT_ALEX_ID,
+    });
+    expect(buildJoinRequestBody({ memberId: SEAT_ALEX_ID }, "tok_123")).toEqual({
+      inviteToken: "tok_123",
+      memberId: SEAT_ALEX_ID,
+    });
+
+    expect(buildMagicLinkRequestBody("alex@pod.gg")).toEqual({
+      email: "alex@pod.gg",
+    });
+    expect(buildMagicLinkRequestBody("alex@pod.gg", "tok_123")).toEqual({
+      email: "alex@pod.gg",
+      inviteToken: "tok_123",
+    });
+
+    expect(resolvePlayerAuthErrorMessage("oauth_canceled")).toContain("canceled");
+    expect(resolvePlayerAuthErrorMessage("unknown_code")).toContain("Unable to complete sign-in");
+    expect(resolvePlayerAuthErrorMessage(null)).toBeNull();
+
+    // fetchVerifiedPlayerSession normalizes response and handles failures gracefully
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/b/percylgs/auth/session") {
+        expect(init?.cache).toBe("no-store");
+        return new Response(
+          JSON.stringify({
+            user: { id: USER_A_ID, email: "alex@pod.gg", name: "Alex" },
+            providers: { discord: true, email: false },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "/api/host/auth/logout" || url === "/api/b/percylgs/logout") {
+        expect(init?.method).toBe("POST");
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response("err", { status: 500 });
+    });
+
+    const session = await fetchVerifiedPlayerSession("percylgs", mockFetch as typeof fetch);
+    expect(session).toEqual({
+      user: { id: USER_A_ID, email: "alex@pod.gg", name: "Alex" },
+      providers: { discord: true, email: false },
+    });
+
+    const failedSession = await fetchVerifiedPlayerSession(
+      "broken-board",
+      mockFetch as typeof fetch
+    );
+    expect(failedSession).toBeNull();
+
+    // signOutVerifiedPlayer calls BOTH /api/host/auth/logout AND /api/b/<slug>/logout
+    mockFetch.mockClear();
+    const logoutRes = await signOutVerifiedPlayer("percylgs", mockFetch as typeof fetch);
+    expect(logoutRes).toEqual({ ok: true });
+    const calledUrls = mockFetch.mock.calls.map(([url]) => String(url)).sort();
+    expect(calledUrls).toEqual(["/api/b/percylgs/logout", "/api/host/auth/logout"]);
   });
 });

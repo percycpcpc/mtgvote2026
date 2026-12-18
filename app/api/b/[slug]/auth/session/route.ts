@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BoardContextNotFoundError, getBoardSeason } from "@/lib/board-context";
-import { getHostSession } from "@/lib/host-auth";
+import { getHostSession, isEmailDeliveryConfigured } from "@/lib/host-auth";
 import { isDiscordOAuthConfigured } from "@/lib/oauth";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +26,7 @@ export async function GET(
           : null,
         providers: {
           discord: isDiscordOAuthConfigured(),
+          email: isEmailDeliveryConfigured(),
         },
       },
       { headers: { "Cache-Control": "private, no-store" } }

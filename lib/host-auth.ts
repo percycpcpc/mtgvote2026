@@ -130,6 +130,10 @@ export function resolveBaseUrl(request?: NextRequest): string {
     : "http://localhost:3000";
 }
 
+export function isEmailDeliveryConfigured(): boolean {
+  return Boolean((process.env.RESEND_API_KEY || "").trim());
+}
+
 export async function sendMagicLinkEmail(params: {
   email: string;
   magicLinkUrl: string;

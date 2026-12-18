@@ -3,6 +3,10 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { MemberDTO } from "@/lib/types";
+import {
+  type VerifiedPlayerAuthState,
+  VerifiedPlayerSignInGate,
+} from "./VerifiedPlayerSignInGate";
 
 export function ProfilePickerModal({
   open,
@@ -11,6 +15,11 @@ export function ProfilePickerModal({
   claimedMemberIds = [],
   freeClaim = false,
   canWrite = true,
+  boardSlug,
+  requireVerifiedPlayers = false,
+  verifiedAuth = null,
+  onVerifiedAuthChange,
+  onVerifiedSignOutComplete,
   title,
   subtitle,
   onClaimMember,
@@ -24,12 +33,25 @@ export function ProfilePickerModal({
   claimedMemberIds?: string[];
   freeClaim?: boolean;
   canWrite?: boolean;
+  boardSlug?: string;
+  requireVerifiedPlayers?: boolean;
+  verifiedAuth?: VerifiedPlayerAuthState | null;
+  onVerifiedAuthChange?: (state: VerifiedPlayerAuthState) => void;
+  onVerifiedSignOutComplete?: () => void | Promise<void>;
   title?: string;
   subtitle?: string;
-  onClaimMember: (member: MemberDTO) => Promise<{ ok: boolean; error?: string }>;
+  onClaimMember: (
+    member: MemberDTO
+  ) => Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }>;
   onCreateMember: (
     name: string
-  ) => Promise<{ ok: boolean; member?: MemberDTO; existingMember?: MemberDTO; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    member?: MemberDTO;
+    existingMember?: MemberDTO;
+    error?: string;
+    requiresVerification?: boolean;
+  }>;
   onSignOut?: () => void;
   onClose: () => void;
 }) {
@@ -39,19 +61,27 @@ export function ProfilePickerModal({
   const [submitting, setSubmitting] = useState(false);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const gateContainerRef = useRef<HTMLDivElement | null>(null);
   const newNameInputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   const claimedSet = new Set(claimedMemberIds);
+  const isVerifiedSignedIn = Boolean(verifiedAuth?.user);
+  const needsVerificationToClaim = Boolean(
+    requireVerifiedPlayers && !isVerifiedSignedIn
+  );
 
   useEffect(() => {
     if (open) {
       if (!wasOpenRef.current) {
         previousFocusRef.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
         wasOpenRef.current = true;
       }
 
@@ -77,6 +107,7 @@ export function ProfilePickerModal({
       wasOpenRef.current = false;
       setShowAddForm(false);
       setError(null);
+      setGateNotice(null);
       setName("");
       setClaimingId(null);
       const prev = previousFocusRef.current;
@@ -88,13 +119,36 @@ export function ProfilePickerModal({
   }, [open, onClose]);
 
   useEffect(() => {
-    if (open && showAddForm) {
+    if (isVerifiedSignedIn) {
+      setGateNotice(null);
+    } else if (needsVerificationToClaim) {
+      setShowAddForm(false);
+    }
+  }, [isVerifiedSignedIn, needsVerificationToClaim]);
+
+  useEffect(() => {
+    if (open && showAddForm && !needsVerificationToClaim) {
       const rafId = window.requestAnimationFrame(() => {
         newNameInputRef.current?.focus();
       });
       return () => window.cancelAnimationFrame(rafId);
     }
-  }, [open, showAddForm]);
+  }, [open, showAddForm, needsVerificationToClaim]);
+
+  const focusSignInGate = (noticeMessage: string) => {
+    setError(null);
+    setGateNotice(noticeMessage);
+    window.requestAnimationFrame(() => {
+      const gateEl = gateContainerRef.current;
+      if (!gateEl) return;
+      gateEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const focusTarget =
+        gateEl.querySelector<HTMLElement>(
+          'a[data-testid="join-discord-signin-btn"], input[type="email"], button'
+        ) ?? gateEl;
+      focusTarget.focus({ preventScroll: true });
+    });
+  };
 
   const handleSelectSeat = async (member: MemberDTO) => {
     if (member.id === currentActorId) {
@@ -105,12 +159,21 @@ export function ProfilePickerModal({
       setError("This board is currently read-only.");
       return;
     }
+    if (needsVerificationToClaim) {
+      focusSignInGate(`Sign in above to claim ${member.name}.`);
+      return;
+    }
     setClaimingId(member.id);
     setError(null);
+    setGateNotice(null);
     try {
       const res = await onClaimMember(member);
       if (!res.ok) {
-        setError(res.error || "Unable to claim that player seat.");
+        if (res.requiresVerification) {
+          focusSignInGate(res.error || `Sign in above to claim ${member.name}.`);
+        } else {
+          setError(res.error || "Unable to claim that player seat.");
+        }
       }
     } finally {
       setClaimingId(null);
@@ -128,12 +191,26 @@ export function ProfilePickerModal({
       setError("This board is currently read-only.");
       return;
     }
+    if (needsVerificationToClaim) {
+      focusSignInGate(
+        "Sign in above with Discord or email to add yourself to the roster."
+      );
+      return;
+    }
     setSubmitting(true);
     setError(null);
+    setGateNotice(null);
     try {
       const res = await onCreateMember(cleaned);
       if (!res.ok) {
-        setError(res.error || "Unable to add your name to the roster.");
+        if (res.requiresVerification) {
+          focusSignInGate(
+            res.error ||
+              "Sign in above with Discord or email to add yourself to the roster."
+          );
+        } else {
+          setError(res.error || "Unable to add your name to the roster.");
+        }
         return;
       }
       setName("");
@@ -147,8 +224,12 @@ export function ProfilePickerModal({
   const heading = title || "Claim your player badge";
   const subcopy =
     subtitle ||
-    "No passwords needed — claim an unclaimed seat to issue your device session.";
-  const isAddFormVisible = showAddForm || members.length === 0;
+    (requireVerifiedPlayers
+      ? "Sign in with Discord or email to claim your seat and lock in your votes."
+      : "No passwords needed — claim an unclaimed seat to issue your device session.");
+  const canShowAddPlayer = canWrite && !needsVerificationToClaim;
+  const isAddFormVisible =
+    canShowAddPlayer && (showAddForm || members.length === 0);
 
   return (
     <AnimatePresence>
@@ -209,52 +290,100 @@ export function ProfilePickerModal({
               </button>
             </div>
 
+            {requireVerifiedPlayers && boardSlug && canWrite && (
+              <VerifiedPlayerSignInGate
+                slug={boardSlug}
+                authState={verifiedAuth}
+                notice={gateNotice}
+                compact
+                containerRef={gateContainerRef}
+                onAuthStateChange={(next) => {
+                  onVerifiedAuthChange?.(next);
+                  if (next.user) {
+                    setGateNotice(null);
+                    setError(null);
+                  }
+                }}
+                onSignOutComplete={onVerifiedSignOutComplete}
+              />
+            )}
+
             {members.length > 0 && (
-              <div className="picker-chips" role="group" aria-label="Playgroup players">
-                {members.map((m) => {
-                  const active = m.id === currentActorId;
-                  const claimedElsewhere = !freeClaim && !active && claimedSet.has(m.id);
-                  const busy = claimingId === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={busy || (!active && !canWrite)}
-                      onClick={() => void handleSelectSeat(m)}
-                      className="picker-chip"
-                      data-active={active ? "true" : "false"}
-                      title={
-                        claimedElsewhere
-                          ? "Claimed on another device — ask your host for a recovery link"
-                          : active
+              <>
+                {requireVerifiedPlayers && canWrite && (
+                  <div
+                    data-testid="picker-roster-preview-label"
+                    style={{
+                      marginTop: 14,
+                      marginBottom: -6,
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: "var(--bb-ink-muted)",
+                    }}
+                  >
+                    {needsVerificationToClaim
+                      ? "Pod roster preview — sign in above to claim"
+                      : "Select your roster seat"}
+                  </div>
+                )}
+                <div
+                  className="picker-chips"
+                  role="group"
+                  aria-label="Playgroup players"
+                >
+                  {members.map((m) => {
+                    const active = m.id === currentActorId;
+                    const claimedElsewhere =
+                      !freeClaim && !active && claimedSet.has(m.id);
+                    const busy = claimingId === m.id;
+                    const isPreviewOnly = needsVerificationToClaim && !active;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={busy || (!active && !canWrite)}
+                        onClick={() => void handleSelectSeat(m)}
+                        className="picker-chip"
+                        data-active={active ? "true" : "false"}
+                        data-preview={isPreviewOnly ? "true" : "false"}
+                        style={isPreviewOnly ? { opacity: 0.82 } : undefined}
+                        title={
+                          active
                             ? "Active player session"
-                            : `Claim ${m.name}`
-                      }
-                    >
-                      <span
-                        className="pilot-dot"
-                        style={{
-                          backgroundColor: m.color,
-                          border: active ? "1px solid #10192e" : "none",
-                        }}
-                      />
-                      <span>{busy ? "Claiming..." : m.name}</span>
-                      {active && <span style={{ fontSize: "0.78rem" }}>✓</span>}
-                      {claimedElsewhere && (
+                            : isPreviewOnly
+                              ? `Sign in above to claim ${m.name}`
+                              : claimedElsewhere
+                                ? "Claimed on another device — ask your host for a recovery link"
+                                : `Claim ${m.name}`
+                        }
+                      >
                         <span
+                          className="pilot-dot"
                           style={{
-                            fontSize: "0.68rem",
-                            color: "var(--bb-ink-muted)",
-                            marginLeft: 2,
+                            backgroundColor: m.color,
+                            border: active ? "1px solid #10192e" : "none",
                           }}
-                        >
-                          🔒
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                        />
+                        <span>{busy ? "Claiming..." : m.name}</span>
+                        {active && <span style={{ fontSize: "0.78rem" }}>✓</span>}
+                        {claimedElsewhere && (
+                          <span
+                            style={{
+                              fontSize: "0.68rem",
+                              color: "var(--bb-ink-muted)",
+                              marginLeft: 2,
+                            }}
+                          >
+                            🔒
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             {error && !isAddFormVisible && (
@@ -270,7 +399,7 @@ export function ProfilePickerModal({
               </p>
             )}
 
-            {canWrite && (
+            {canShowAddPlayer && (
               <div className="picker-add-section">
                 {!isAddFormVisible ? (
                   <button
@@ -369,19 +498,23 @@ export function ProfilePickerModal({
 
             <div
               className="picker-footer"
-              style={{ display: "flex", justifyContent: "space-between", gap: 10 }}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
             >
-              {currentActorId && onSignOut ? (
+              {currentActorId && onSignOut && (
                 <button
                   type="button"
                   onClick={onSignOut}
                   className="picker-continue-btn"
                   style={{ color: "var(--bb-pink)" }}
                 >
-                  Sign out
+                  {requireVerifiedPlayers && isVerifiedSignedIn
+                    ? "Sign out seat"
+                    : "Sign out"}
                 </button>
-              ) : (
-                <span />
               )}
               <button
                 type="button"

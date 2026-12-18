@@ -22,6 +22,10 @@ import { ToastStack, type ToastItem, type ToastKind } from "./ToastStack";
 import { ProfilePickerModal } from "./ProfilePickerModal";
 import { NominateModal } from "./NominateModal";
 import { CardInspectModal } from "./CardInspectModal";
+import {
+  type VerifiedPlayerAuthState,
+  fetchVerifiedPlayerSession,
+} from "@/lib/verified-player-client";
 
 export interface ProfilePickerPrompt {
   title?: string;
@@ -53,6 +57,8 @@ interface GalaContextValue {
   buildApiUrl: (path: string, extraParams?: Record<string, string>) => string;
   actorId: string | null;
   actor: MemberDTO | null;
+  verifiedAuth: VerifiedPlayerAuthState | null;
+  refreshVerifiedAuth: () => Promise<VerifiedPlayerAuthState | null>;
   claimedMemberIds: string[];
   writeAccess: WriteAccessDTO | null;
   canWrite: boolean;
@@ -62,10 +68,18 @@ interface GalaContextValue {
   dismissLegacyClaim: () => void;
   claimingLegacy: boolean;
   setActorId: (id: string | null) => void;
-  claimMemberSeat: (member: MemberDTO) => Promise<{ ok: boolean; error?: string }>;
+  claimMemberSeat: (
+    member: MemberDTO
+  ) => Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }>;
   createAndJoinMember: (
     name: string
-  ) => Promise<{ ok: boolean; member?: MemberDTO; existingMember?: MemberDTO; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    member?: MemberDTO;
+    existingMember?: MemberDTO;
+    error?: string;
+    requiresVerification?: boolean;
+  }>;
   signOutPlayer: () => Promise<void>;
   refreshBootstrap: () => Promise<void>;
   addToast: (message: string, kind?: ToastKind, title?: string) => void;
@@ -98,6 +112,7 @@ export function GalaProvider({
   const [loading, setLoading] = useState(true);
   const [boardNotFound, setBoardNotFound] = useState(false);
   const [localActorOverride, setLocalActorOverride] = useState<string | null>(null);
+  const [verifiedAuth, setVerifiedAuth] = useState<VerifiedPlayerAuthState | null>(null);
   const [legacyMemberId, setLegacyMemberId] = useState<string | null>(null);
   const [claimingLegacy, setClaimingLegacy] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -225,6 +240,35 @@ export function GalaProvider({
   }, [actorId, bootstrap]);
 
   const effectiveBoardSlug = normalizedSlug ?? bootstrap?.board?.slug ?? "2026-jankies";
+  const requireVerifiedPlayers = Boolean(bootstrap?.board?.requireVerifiedPlayers);
+
+  const refreshVerifiedAuth = useCallback(async () => {
+    const next = await fetchVerifiedPlayerSession(effectiveBoardSlug);
+    if (next) {
+      setVerifiedAuth(next);
+    }
+    return next;
+  }, [effectiveBoardSlug]);
+
+  useEffect(() => {
+    setVerifiedAuth(null);
+  }, [effectiveBoardSlug]);
+
+  useEffect(() => {
+    if (!requireVerifiedPlayers) {
+      setVerifiedAuth(null);
+      return;
+    }
+    let active = true;
+    void fetchVerifiedPlayerSession(effectiveBoardSlug).then((next) => {
+      if (active && next) {
+        setVerifiedAuth(next);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [requireVerifiedPlayers, effectiveBoardSlug]);
 
   const claimedMemberIds = useMemo(
     () => bootstrap?.claimedMemberIds ?? [],
@@ -300,7 +344,9 @@ export function GalaProvider({
   ]);
 
   const claimMemberSeat = useCallback(
-    async (member: MemberDTO): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      member: MemberDTO
+    ): Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }> => {
       try {
         const res = await fetch(
           `/api/b/${encodeURIComponent(effectiveBoardSlug)}/join`,
@@ -314,6 +360,18 @@ export function GalaProvider({
           error?: string;
           message?: string;
         };
+        if (res.status === 401 && json.error === "PLAYER_VERIFICATION_REQUIRED") {
+          const refreshed = await refreshVerifiedAuth();
+          setVerifiedAuth((prev) => ({
+            user: null,
+            providers: refreshed?.providers ?? prev?.providers ?? { discord: false },
+          }));
+          return {
+            ok: false,
+            requiresVerification: true,
+            error: `Sign in above to claim ${member.name}.`,
+          };
+        }
         if (!res.ok) {
           return {
             ok: false,
@@ -330,7 +388,7 @@ export function GalaProvider({
         return { ok: false, error: "Connection hiccup — please try again." };
       }
     },
-    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap]
+    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap, refreshVerifiedAuth]
   );
 
   const createAndJoinMember = useCallback(
@@ -341,6 +399,7 @@ export function GalaProvider({
       member?: MemberDTO;
       existingMember?: MemberDTO;
       error?: string;
+      requiresVerification?: boolean;
     }> => {
       try {
         const res = await fetch(
@@ -357,6 +416,18 @@ export function GalaProvider({
           error?: string;
           message?: string;
         };
+        if (res.status === 401 && json.error === "PLAYER_VERIFICATION_REQUIRED") {
+          const refreshed = await refreshVerifiedAuth();
+          setVerifiedAuth((prev) => ({
+            user: null,
+            providers: refreshed?.providers ?? prev?.providers ?? { discord: false },
+          }));
+          return {
+            ok: false,
+            requiresVerification: true,
+            error: "Sign in above with Discord or email to add yourself to the roster.",
+          };
+        }
         if (res.status === 409 && json.existingMember) {
           return {
             ok: false,
@@ -380,7 +451,7 @@ export function GalaProvider({
         return { ok: false, error: "Connection hiccup — please try again." };
       }
     },
-    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap]
+    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap, refreshVerifiedAuth]
   );
 
   const signOutPlayer = useCallback(async () => {
@@ -411,15 +482,21 @@ export function GalaProvider({
     [bootstrap?.members, claimMemberSeat, signOutPlayer]
   );
 
-  const openProfilePicker = useCallback((prompt?: ProfilePickerPrompt) => {
-    const validPrompt =
-      prompt && typeof prompt === "object" && !("nativeEvent" in prompt)
-        ? prompt
-        : null;
-    setPickerPrompt(validPrompt);
-    pickerCallbackRef.current = validPrompt?.onSuccess;
-    setProfilePickerOpen(true);
-  }, []);
+  const openProfilePicker = useCallback(
+    (prompt?: ProfilePickerPrompt) => {
+      const validPrompt =
+        prompt && typeof prompt === "object" && !("nativeEvent" in prompt)
+          ? prompt
+          : null;
+      setPickerPrompt(validPrompt);
+      pickerCallbackRef.current = validPrompt?.onSuccess;
+      setProfilePickerOpen(true);
+      if (requireVerifiedPlayers) {
+        void refreshVerifiedAuth();
+      }
+    },
+    [requireVerifiedPlayers, refreshVerifiedAuth]
+  );
 
   const openNominateModal = useCallback(
     (onSuccess?: (entry: EntryDTO) => void) => {
@@ -550,6 +627,8 @@ export function GalaProvider({
       buildApiUrl,
       actorId,
       actor,
+      verifiedAuth,
+      refreshVerifiedAuth,
       claimedMemberIds,
       writeAccess,
       canWrite,
@@ -581,6 +660,8 @@ export function GalaProvider({
       buildApiUrl,
       actorId,
       actor,
+      verifiedAuth,
+      refreshVerifiedAuth,
       claimedMemberIds,
       writeAccess,
       canWrite,
@@ -619,6 +700,16 @@ export function GalaProvider({
           !bootstrap?.board?.requireVerifiedPlayers
         }
         canWrite={canWrite}
+        boardSlug={effectiveBoardSlug}
+        requireVerifiedPlayers={requireVerifiedPlayers}
+        verifiedAuth={verifiedAuth}
+        onVerifiedAuthChange={setVerifiedAuth}
+        onVerifiedSignOutComplete={async () => {
+          setLocalActorOverride(null);
+          dismissLegacyClaim();
+          await refreshBootstrap();
+          addToast("Signed out of verified account.", "info");
+        }}
         title={pickerPrompt?.title}
         subtitle={pickerPrompt?.subtitle}
         onClaimMember={async (member) => {
