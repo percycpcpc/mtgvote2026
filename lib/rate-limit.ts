@@ -54,6 +54,18 @@ export const RATE_LIMITS = {
     windowMs: 10 * 60 * 1000,
     message: "Too many moderation reports submitted recently. Please wait a few minutes.",
   },
+  noteMember: {
+    prefix: "note-member",
+    limit: 20,
+    windowMs: 10 * 60 * 1000,
+    message: "Too many Roast Notebook notes posted recently. Please wait a few minutes.",
+  },
+  shareCardIp: {
+    prefix: "share-card-ip",
+    limit: 30,
+    windowMs: 60 * 1000,
+    message: "Too many share card renders from this network. Please pause for a few seconds.",
+  },
 } as const;
 
 export interface RateLimitResult {

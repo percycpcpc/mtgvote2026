@@ -3,7 +3,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { slugifyBoardSlug } from "@/lib/award-templates";
+import {
+  ALL_AWARD_TEMPLATES,
+  SEASON_PRESET_META,
+  slugifyBoardSlug,
+  type SeasonPresetId,
+} from "@/lib/award-templates";
 import { DecoDivider } from "./Ornaments";
 
 interface HostUser {
@@ -86,7 +91,8 @@ export function HostDashboardClient() {
   const [boardName, setBoardName] = useState("");
   const [boardSlug, setBoardSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
-  const [preset, setPreset] = useState<"starter3" | "all11">("starter3");
+  const [preset, setPreset] = useState<SeasonPresetId>("lightning_roast");
+  const [monthlyTemplateKey, setMonthlyTemplateKey] = useState<string>("saltmine");
   const [seasonTitle, setSeasonTitle] = useState("Season 1");
   const [rosterInput, setRosterInput] = useState("");
   const [creating, setCreating] = useState(false);
@@ -227,6 +233,7 @@ export function HostDashboardClient() {
           name: cleanedName,
           slug: cleanedSlug || undefined,
           preset,
+          monthlyTemplateKey: preset === "monthly_meme" ? monthlyTemplateKey : undefined,
           seasonTitle: seasonTitle.trim() || "Season 1",
           rosterNames: rosterNames.length > 0 ? rosterNames : undefined,
         }),
@@ -584,77 +591,89 @@ export function HostDashboardClient() {
 
                 {/* Preset Picker */}
                 <div style={{ marginBottom: 16 }}>
-                  <div className="bb-label">Award Templates</div>
+                  <div className="bb-label">Season Preset</div>
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
                       gap: 10,
                     }}
                   >
-                    <label
-                      style={{
-                        display: "flex",
-                        gap: 10,
-                        padding: 12,
-                        borderRadius: 4,
-                        backgroundColor: "var(--bb-surface-deep)",
-                        border:
-                          preset === "starter3"
-                            ? "2px solid var(--bb-lime)"
-                            : "1px solid var(--bb-border)",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <input
-                        type="radio"
-                        name="preset"
-                        value="starter3"
-                        checked={preset === "starter3"}
-                        onChange={() => setPreset("starter3")}
-                      />
-                      <div>
-                        <div className="font-display" style={{ fontSize: "0.8rem", color: "var(--bb-lime)" }}>
-                          3 STARTER FUNNY AWARDS
-                        </div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--bb-ink-muted)", marginTop: 3 }}>
-                          Fast setup: Saltmine Employee, &ldquo;Wait, That&apos;s Legal?&rdquo;, and
-                          &ldquo;Casual 7&rdquo;.
-                        </div>
-                      </div>
-                    </label>
-
-                    <label
-                      style={{
-                        display: "flex",
-                        gap: 10,
-                        padding: 12,
-                        borderRadius: 4,
-                        backgroundColor: "var(--bb-surface-deep)",
-                        border:
-                          preset === "all11"
-                            ? "2px solid var(--bb-cyan)"
-                            : "1px solid var(--bb-border)",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <input
-                        type="radio"
-                        name="preset"
-                        value="all11"
-                        checked={preset === "all11"}
-                        onChange={() => setPreset("all11")}
-                      />
-                      <div>
-                        <div className="font-display" style={{ fontSize: "0.8rem", color: "var(--bb-cyan)" }}>
-                          ALL 11 JANKIES TEMPLATES
-                        </div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--bb-ink-muted)", marginTop: 3 }}>
-                          Full annual show with all 11 illustrated arcade banners.
-                        </div>
-                      </div>
-                    </label>
+                    {SEASON_PRESET_META.map((opt) => {
+                      const active = preset === opt.id;
+                      const accent =
+                        opt.id === "full_season"
+                          ? "var(--bb-cyan)"
+                          : opt.id === "monthly_meme"
+                            ? "var(--bb-pink)"
+                            : "var(--bb-lime)";
+                      return (
+                        <label
+                          key={opt.id}
+                          style={{
+                            display: "flex",
+                            gap: 10,
+                            padding: 12,
+                            borderRadius: 4,
+                            backgroundColor: "var(--bb-surface-deep)",
+                            border: active ? `2px solid ${accent}` : "1px solid var(--bb-border)",
+                            cursor: "pointer",
+                          }}
+                          data-testid={`create-preset-${opt.id}`}
+                        >
+                          <input
+                            type="radio"
+                            name="preset"
+                            value={opt.id}
+                            checked={active}
+                            onChange={() => setPreset(opt.id)}
+                          />
+                          <div>
+                            <div
+                              className="font-display"
+                              style={{ fontSize: "0.78rem", color: accent }}
+                            >
+                              {opt.label.toUpperCase()} ({opt.badge})
+                            </div>
+                            <div
+                              style={{
+                                fontSize: "0.76rem",
+                                color: "var(--bb-ink-muted)",
+                                marginTop: 3,
+                              }}
+                            >
+                              {opt.description}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
+
+                  {preset === "monthly_meme" && (
+                    <div style={{ marginTop: 10 }}>
+                      <label htmlFor="create-monthly-template" className="bb-label">
+                        Pick Monthly Spotlight Award (1 of 11 Illustrated Templates)
+                      </label>
+                      <select
+                        id="create-monthly-template"
+                        value={monthlyTemplateKey}
+                        onChange={(e) => setMonthlyTemplateKey(e.target.value)}
+                        className="bb-select"
+                        data-testid="create-monthly-template-select"
+                      >
+                        {ALL_AWARD_TEMPLATES.map((tpl) => (
+                          <option
+                            key={tpl.templateKey}
+                            value={tpl.templateKey}
+                            style={{ backgroundColor: "#10192e" }}
+                          >
+                            {String(tpl.artKey).padStart(2, "0")}. {tpl.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ marginBottom: 16 }}>

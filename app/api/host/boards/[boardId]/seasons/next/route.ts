@@ -8,6 +8,11 @@ export const dynamic = "force-dynamic";
 const nextSeasonSchema = z.object({
   title: z.string().trim().max(80).optional(),
   copyAwards: z.boolean().optional().default(true),
+  preset: z
+    .enum(["clone", "full_season", "monthly_meme", "lightning_roast"])
+    .optional(),
+  monthlyTemplateKey: z.string().trim().max(64).optional(),
+  copyNominees: z.boolean().optional().default(false),
   newMemberNames: z.array(z.string().trim().min(1).max(40)).max(50).optional(),
 });
 
@@ -46,6 +51,9 @@ export async function POST(
       userId: session.user.id,
       title: parsed.data.title,
       copyAwards: parsed.data.copyAwards,
+      preset: parsed.data.preset,
+      monthlyTemplateKey: parsed.data.monthlyTemplateKey,
+      copyNominees: parsed.data.copyNominees,
       newMemberNames: parsed.data.newMemberNames,
     });
 
@@ -61,6 +69,8 @@ export async function POST(
         },
         rosterCount: result.rosterCount,
         awardsCount: result.awardsCount,
+        nomineesCount: result.nomineesCount,
+        preset: result.preset,
       },
       { status: 201, headers: { "Cache-Control": "private, no-store" } }
     );

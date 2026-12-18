@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useGala } from "./GalaContext";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { AwardHeroBanner } from "./AwardHeroBanner";
+import { BoardRoastNotebook } from "./BoardRoastNotebook";
 import { DecoDivider, SealedEnvelopeState } from "./Ornaments";
 import { dedupeDispatchEvents, describeVoteEvent } from "@/lib/events";
 import { handleScryfallImageError } from "@/lib/scryfall-urls";
@@ -29,6 +30,7 @@ export function LobbyClient() {
     bootstrap,
     loading,
     boardNotFound,
+    boardSlug,
     routes,
     canWrite,
     isSeasonClosed,
@@ -874,6 +876,21 @@ export function LobbyClient() {
             </div>
           )}
         </section>
+
+        {/* POD ROAST NOTEBOOK */}
+        {(currentBoard?.slug || boardSlug) && (
+          <section aria-label="Pod Roast Notebook" style={{ marginTop: 40 }}>
+            <DecoDivider label="ROAST NOTEBOOK — TABLE LORE & INCIDENTS" />
+            <BoardRoastNotebook
+              boardSlug={currentBoard?.slug ?? boardSlug ?? "2026-jankies"}
+              seasonId={currentSeason?.id ?? null}
+              entries={entries}
+              variant="lobby"
+              onInspectEntry={inspectEntry}
+              onRequireSignIn={() => openProfilePicker()}
+            />
+          </section>
+        )}
 
         {/* LIVE TABLE WIRE */}
         <section aria-label="Live Voting Feed" style={{ marginTop: 40 }}>

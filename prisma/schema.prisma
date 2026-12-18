@@ -22,6 +22,7 @@ model User {
   ownedBoards    Board[]
   createdInvites Invite[]
   closedSeasons  SeasonResult[]
+  boardNotes     BoardNote[]
 }
 
 model UserSession {
@@ -79,6 +80,7 @@ model Board {
   awardWinners   AwardWinner[]
   stripeEvents   StripeEvent[]
   contentReports ContentReport[]
+  boardNotes     BoardNote[]
 
   @@index([ownerUserId])
   @@index([isDefault])
@@ -126,6 +128,7 @@ model Season {
   voteEvents    VoteEvent[]
   results       SeasonResult[]
   awardWinners  AwardWinner[]
+  boardNotes    BoardNote[]
 
   @@unique([boardId, number])
   @@index([boardId, status])
@@ -263,6 +266,7 @@ model Member {
   events           VoteEvent[]
   deckComments     DeckComment[]
   reports          ContentReport[] @relation("MemberReports")
+  boardNotes       BoardNote[]
 
   @@unique([boardId, name])
   @@index([boardId])
@@ -318,6 +322,7 @@ model Entry {
   upvotes      Upvote[]
   comments     DeckComment[]
   awardWinners AwardWinner[]
+  boardNotes   BoardNote[]
 
   @@index([ownerId])
   @@index([scryfallId])
@@ -444,4 +449,27 @@ model ContentReport {
   @@unique([reporterMemberId, targetType, targetId])
   @@index([boardId, status, createdAt])
   @@index([boardId, targetType, targetId])
+}
+
+model BoardNote {
+  id             String   @id @default(uuid())
+  boardId        String
+  seasonId       String?
+  entryId        String?
+  authorUserId   String?
+  authorMemberId String?
+  text           String
+  isPinned       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  board        Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season       Season? @relation(fields: [seasonId], references: [id], onDelete: SetNull)
+  entry        Entry?  @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  authorUser   User?   @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  authorMember Member? @relation(fields: [authorMemberId], references: [id], onDelete: SetNull)
+
+  @@index([boardId, isPinned, createdAt])
+  @@index([boardId, entryId, createdAt])
+  @@index([boardId, seasonId, createdAt])
 }

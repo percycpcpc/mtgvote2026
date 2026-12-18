@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  ALL_AWARD_TEMPLATES,
-  STARTER_3_AWARD_TEMPLATES,
   isValidBoardSlug,
+  resolveSeasonPresetAwards,
   slugifyBoardSlug,
 } from "@/lib/award-templates";
 import { getBoardWriteAccess } from "@/lib/board-context";
@@ -20,7 +19,10 @@ const createBoardSchema = z.object({
     .min(2, "Board name must be at least 2 characters.")
     .max(80, "Board name must be 80 characters or fewer."),
   slug: z.string().trim().min(3).max(48).optional(),
-  preset: z.enum(["starter3", "all11"]).default("starter3"),
+  preset: z
+    .enum(["full_season", "monthly_meme", "lightning_roast", "starter3", "all11"])
+    .default("lightning_roast"),
+  monthlyTemplateKey: z.string().trim().max(64).optional(),
   seasonTitle: z
     .string()
     .trim()
@@ -157,7 +159,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { name, preset, seasonTitle, rosterNames } = parsed.data;
+    const { name, preset, monthlyTemplateKey, seasonTitle, rosterNames } = parsed.data;
     const rawSlug = parsed.data.slug
       ? parsed.data.slug.trim().toLowerCase()
       : slugifyBoardSlug(name);
@@ -165,6 +167,14 @@ export async function POST(request: NextRequest) {
     const slugCheck = isValidBoardSlug(rawSlug);
     if (!slugCheck.ok) {
       return NextResponse.json({ error: slugCheck.error }, { status: 400 });
+    }
+
+    const resolvedPreset = resolveSeasonPresetAwards({
+      preset,
+      monthlyTemplateKey,
+    });
+    if (!resolvedPreset.ok) {
+      return NextResponse.json({ error: resolvedPreset.error }, { status: 400 });
     }
 
     const existingSlug = await prisma.board.findUnique({
@@ -178,8 +188,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const templates =
-      preset === "all11" ? ALL_AWARD_TEMPLATES : STARTER_3_AWARD_TEMPLATES;
+    const templates = resolvedPreset.awards;
     const initialSeasonTitle = seasonTitle?.trim() || "Season 1";
 
     const created = await prisma.$transaction(async (tx) => {

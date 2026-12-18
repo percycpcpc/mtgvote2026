@@ -16,6 +16,7 @@ import type {
 } from "@/lib/types";
 import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { useGala } from "./GalaContext";
+import { BoardRoastNotebook } from "./BoardRoastNotebook";
 import { DecoDivider, ManaPipBadges } from "./Ornaments";
 
 const OWN_COMMENTS_STORAGE_KEY = "jankies_own_comments_v1";
@@ -1233,6 +1234,15 @@ export function CardInspectModal({
               </form>
               )}
             </section>
+
+            {/* ROAST NOTEBOOK FOR THIS DECK */}
+            <BoardRoastNotebook
+              boardSlug={effectiveBoardSlug}
+              seasonId={bootstrap?.season?.id ?? null}
+              entryId={entry.id}
+              variant="modal"
+              onRequireSignIn={() => openProfilePicker()}
+            />
           </motion.div>
         </motion.div>
       )}

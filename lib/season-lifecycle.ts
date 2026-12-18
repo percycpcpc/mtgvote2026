@@ -1,5 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import {
+  resolveSeasonPresetAwards,
+  type NextSeasonPresetId,
+} from "./award-templates";
+import {
   PAST_DUE_GRACE_WINDOW_MS,
   invalidateDefaultBoardSeasonCache,
   type BoardBillingLike,
@@ -23,6 +27,7 @@ import type {
 export const TRIAL_DURATION_DAYS = 7;
 export const TRIAL_DURATION_MS = TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000;
 export const MAX_ACTIVE_MEMBERS = 100;
+export const MAX_SEASON_ENTRIES = 250;
 
 export class SeasonLifecycleError extends Error {
   readonly status: number;
@@ -641,6 +646,8 @@ export interface StartNextSeasonResult {
   };
   rosterCount: number;
   awardsCount: number;
+  nomineesCount: number;
+  preset: NextSeasonPresetId;
 }
 
 /**
@@ -648,20 +655,39 @@ export interface StartNextSeasonResult {
  * - Requires an active paid (or internal) subscription.
  * - Requires no existing DRAFT or OPEN season on this board.
  * - Carries over active board roster into `SeasonMember` (+ creates new board `Member`s if provided).
- * - When `copyAwards` is true (default), clones award definitions in order with new UUIDs,
- *   preserving `templateKey`, `artKey`, and `sortOrder`.
- * - NEVER copies entries, ballots, upvotes, comments, or events.
+ * - Supports 3 season templates (`full_season`, `monthly_meme`, `lightning_roast`) or exact `clone`
+ *   of the previous season's awards (default when `preset` is omitted and `copyAwards !== false`),
+ *   preserving `templateKey` and `artKey`.
+ * - When `copyNominees` is true (default false), clones eligible (non-hidden, active-pilot)
+ *   `Entry` rows referencing the same Scryfall card/commander + pilot with 0 votes/comments.
+ * - NEVER copies ballots, upvotes, comments, or events.
  */
 export async function startNextSeason(params: {
   boardId: string;
   userId: string;
   title?: string;
   copyAwards?: boolean;
+  preset?: NextSeasonPresetId;
+  monthlyTemplateKey?: string;
+  copyNominees?: boolean;
   newMemberNames?: string[];
   now?: Date;
 }): Promise<StartNextSeasonResult> {
   const now = params.now ?? new Date();
   const copyAwards = params.copyAwards !== false;
+  const effectivePreset: NextSeasonPresetId = params.preset ?? "clone";
+  const copyNominees = Boolean(params.copyNominees);
+
+  // Pre-validate preset arguments before opening transaction when using monthly_meme
+  if (effectivePreset === "monthly_meme") {
+    const check = resolveSeasonPresetAwards({
+      preset: "monthly_meme",
+      monthlyTemplateKey: params.monthlyTemplateKey,
+    });
+    if (!check.ok) {
+      throw new SeasonLifecycleError(400, "INVALID_TEMPLATE_KEY", check.error);
+    }
+  }
 
   const result = await prisma.$transaction(async (tx) => {
     await lockRowForUpdate(tx, "BoardBilling", params.boardId);
@@ -757,6 +783,7 @@ export async function startNextSeason(params: {
     }
 
     const rosterMembers = [...activeBoardMembers, ...addedMembers];
+    const activeMemberIdSet = new Set(rosterMembers.map((m) => m.id));
     if (rosterMembers.length > 0 && typeof tx.seasonMember?.createMany === "function") {
       await tx.seasonMember.createMany({
         data: rosterMembers.map((m) => ({
@@ -771,27 +798,111 @@ export async function startNextSeason(params: {
       });
     }
 
-    // Clone award definitions in order (new UUIDs, same templateKey, artKey, sortOrder)
+    // Populate awards using either a Season Template Preset or exact clone of latest season
     let awardsCount = 0;
-    if (copyAwards && latestSeason) {
-      const previousAwards = await tx.award.findMany({
-        where: { boardId: board.id, seasonId: latestSeason.id },
-        orderBy: { sortOrder: "asc" },
-      });
+    const previousAwards = latestSeason
+      ? await tx.award.findMany({
+          where: { boardId: board.id, seasonId: latestSeason.id },
+          orderBy: { sortOrder: "asc" },
+        })
+      : [];
 
-      if (previousAwards.length > 0) {
+    if (effectivePreset !== "clone") {
+      const resolved = resolveSeasonPresetAwards({
+        preset: effectivePreset,
+        monthlyTemplateKey: params.monthlyTemplateKey,
+        customAwards:
+          effectivePreset === "full_season"
+            ? previousAwards.map((a) => ({
+                title: a.title,
+                citation: a.citation,
+                templateKey: a.templateKey,
+                artKey: a.artKey,
+              }))
+            : undefined,
+      });
+      if (!resolved.ok) {
+        throw new SeasonLifecycleError(400, "INVALID_PRESET", resolved.error);
+      }
+      if (resolved.awards.length > 0) {
         await tx.award.createMany({
-          data: previousAwards.map((a, idx) => ({
+          data: resolved.awards.map((a, idx) => ({
             boardId: board.id,
             seasonId: newSeason.id,
             title: a.title,
             citation: a.citation,
-            sortOrder: a.sortOrder || idx + 1,
-            templateKey: a.templateKey,
-            artKey: a.artKey ?? a.sortOrder,
+            sortOrder: idx + 1,
+            templateKey: a.templateKey || null,
+            artKey: a.artKey,
           })),
         });
-        awardsCount = previousAwards.length;
+        awardsCount = resolved.awards.length;
+      }
+    } else if (copyAwards && previousAwards.length > 0) {
+      await tx.award.createMany({
+        data: previousAwards.map((a, idx) => ({
+          boardId: board.id,
+          seasonId: newSeason.id,
+          title: a.title,
+          citation: a.citation,
+          sortOrder: a.sortOrder || idx + 1,
+          templateKey: a.templateKey,
+          artKey: a.artKey ?? a.sortOrder,
+        })),
+      });
+      awardsCount = previousAwards.length;
+    }
+
+    // Optionally clone eligible nominees from previous season (fresh entries with 0 votes/comments)
+    let nomineesCount = 0;
+    if (copyNominees && latestSeason) {
+      const prevEntries = await tx.entry.findMany({
+        where: {
+          boardId: board.id,
+          seasonId: latestSeason.id,
+          hiddenAt: null,
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+
+      const eligibleEntries = prevEntries
+        .filter(
+          (e) =>
+            (!("hiddenAt" in e) || e.hiddenAt == null) &&
+            activeMemberIdSet.has(e.ownerId)
+        )
+        .slice(0, MAX_SEASON_ENTRIES);
+
+      if (eligibleEntries.length > 0) {
+        const entryPayloads = eligibleEntries.map((e) => ({
+          boardId: board.id,
+          seasonId: newSeason.id,
+          scryfallId: e.scryfallId,
+          commanderName: e.commanderName,
+          imageUrl: e.imageUrl,
+          artCropUrl: e.artCropUrl,
+          displayImageUrl: e.displayImageUrl ?? null,
+          artRefreshedAt: e.artRefreshedAt ?? null,
+          setCode: e.setCode,
+          colors: Array.isArray(e.colors) ? [...e.colors] : [],
+          deckName: e.deckName,
+          tagline: e.tagline,
+          ownerId: e.ownerId,
+          submittedById: activeMemberIdSet.has(e.submittedById)
+            ? e.submittedById
+            : e.ownerId,
+          isDemo: false,
+          hiddenAt: null,
+        }));
+
+        if (typeof tx.entry?.createMany === "function") {
+          await tx.entry.createMany({ data: entryPayloads });
+        } else {
+          for (const item of entryPayloads) {
+            await tx.entry.create({ data: item });
+          }
+        }
+        nomineesCount = entryPayloads.length;
       }
     }
 
@@ -799,6 +910,8 @@ export async function startNextSeason(params: {
       season: newSeason,
       rosterCount: rosterMembers.length,
       awardsCount,
+      nomineesCount,
+      preset: effectivePreset,
       isDefault: board.isDefault,
     };
   });
@@ -811,5 +924,7 @@ export async function startNextSeason(params: {
     season: result.season,
     rosterCount: result.rosterCount,
     awardsCount: result.awardsCount,
+    nomineesCount: result.nomineesCount,
+    preset: result.preset,
   };
 }

@@ -15,6 +15,7 @@ import { AwardHeroBanner } from "./AwardHeroBanner";
 import { CommanderCard3D } from "./CommanderCard3D";
 import { ScrollableTabStrip } from "./ScrollableTabStrip";
 import { fireBallotConfetti } from "./SnowTinselCanvas";
+import { WinnerShareModal, type WinnerShareTarget } from "./WinnerShareModal";
 import {
   BracketTrophyIcon,
   DecoDivider,
@@ -39,6 +40,7 @@ interface UnifiedStanding {
 export function CeremonyClient() {
   const {
     bootstrap,
+    boardSlug,
     routes,
     buildApiUrl,
     canWrite,
@@ -51,6 +53,10 @@ export function CeremonyClient() {
   const [activeTab, setActiveTab] = useState<TabId>("overall");
   const [revealMode, setRevealMode] = useState(false);
   const [revealStep, setRevealStep] = useState<number>(3);
+  const [shareTarget, setShareTarget] = useState<WinnerShareTarget | null>(null);
+
+  const effectiveBoardSlug =
+    data?.boardSlug ?? boardSlug ?? bootstrap?.board?.slug ?? "2026-jankies";
 
   const fetchCeremony = useCallback(async () => {
     try {
@@ -297,6 +303,40 @@ export function CeremonyClient() {
             </div>
 
             <div className="ceremony-ballot-actions">
+              <Link
+                href={routes.hall}
+                className="bb-btn-secondary"
+                style={{ padding: "6px 12px", fontSize: "0.7rem" }}
+                data-testid="ceremony-hall-link"
+              >
+                🏆 {routes.isMultiTenant ? "Hall of Fame" : "Hall of Jank"}
+              </Link>
+              {activeBoard && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShareTarget({
+                      boardSlug: effectiveBoardSlug,
+                      awardId: activeBoard.award.id,
+                      awardTitle: activeBoard.award.title,
+                      winnerLabel: top3[0]
+                        ? `${top3[0].entry.deckName || top3[0].entry.commanderName} (${top3[0].owner.name})`
+                        : null,
+                      seasonClosed,
+                    })
+                  }
+                  className="bb-btn-secondary"
+                  style={{
+                    padding: "6px 12px",
+                    fontSize: "0.7rem",
+                    borderColor: "var(--bb-lime)",
+                    color: "var(--bb-lime)",
+                  }}
+                  data-testid="ceremony-share-card-btn"
+                >
+                  Share Card
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleToggleRevealMode}
@@ -517,6 +557,20 @@ export function CeremonyClient() {
                   place={1}
                   revealed={isPlaceVisible(1)}
                   onInspect={inspectEntry}
+                  onShare={
+                    activeBoard
+                      ? () =>
+                          setShareTarget({
+                            boardSlug: effectiveBoardSlug,
+                            awardId: activeBoard.award.id,
+                            awardTitle: activeBoard.award.title,
+                            winnerLabel: top3[0]
+                              ? `${top3[0].entry.deckName || top3[0].entry.commanderName} (${top3[0].owner.name})`
+                              : null,
+                            seasonClosed,
+                          })
+                      : undefined
+                  }
                 />
                 <CeremonyPodiumCard
                   standing={top3[2]}
@@ -725,6 +779,8 @@ export function CeremonyClient() {
           />
         </div>
       )}
+
+      <WinnerShareModal target={shareTarget} onClose={() => setShareTarget(null)} />
     </div>
   );
 }
@@ -734,11 +790,13 @@ function CeremonyPodiumCard({
   place,
   revealed,
   onInspect,
+  onShare,
 }: {
   standing?: UnifiedStanding;
   place: 1 | 2 | 3;
   revealed: boolean;
   onInspect: (entry: EntryDTO) => void;
+  onShare?: () => void;
 }) {
   const cardWidth = place === 1 ? "min(172px, 48vw)" : "min(134px, 38vw)";
   const pedestalMinHeight = place === 1 ? 126 : place === 2 ? 100 : 88;
@@ -851,6 +909,24 @@ function CeremonyPodiumCard({
             >
               {standing.totalScore} PTS · 🧂 {standing.upvoteCount}
             </div>
+            {place === 1 && onShare && (
+              <div style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  onClick={onShare}
+                  className="bb-btn-secondary"
+                  style={{
+                    padding: "4px 10px",
+                    fontSize: "0.66rem",
+                    borderColor: "var(--bb-lime)",
+                    color: "var(--bb-lime)",
+                  }}
+                  data-testid="podium-winner-share-btn"
+                >
+                  Share Card
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div

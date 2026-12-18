@@ -40,6 +40,7 @@ export function AwardStageClient({
 }) {
   const {
     bootstrap,
+    boardSlug,
     routes,
     buildApiUrl,
     canWrite,
@@ -1040,6 +1041,12 @@ export function AwardStageClient({
                     standings={standings}
                     sealedCount={sealedCount}
                     revealThreshold={revealThreshold}
+                    boardSlug={boardSlug ?? bootstrap?.board?.slug ?? "2026-jankies"}
+                    awardId={data?.award.id ?? awardId}
+                    awardTitle={data?.award.title ?? "Award"}
+                    seasonClosed={
+                      data?.seasonStatus === "CLOSED" || isSeasonClosed
+                    }
                     onInspect={(item) => inspectEntry(item)}
                   />
                 )}

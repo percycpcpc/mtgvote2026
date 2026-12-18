@@ -1,16 +1,21 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { formatDeckDisplayName } from "@/lib/voting-helpers";
 import type { AwardStandingDTO, EntryDTO } from "@/lib/types";
 import { handleScryfallImageError } from "@/lib/scryfall-urls";
 import { CommanderCard3D } from "../CommanderCard3D";
 import { SealedMoreNote, SteppedMeter } from "../Ornaments";
+import { WinnerShareModal, type WinnerShareTarget } from "../WinnerShareModal";
 
 interface RevealedStandingsPanelProps {
   standings: AwardStandingDTO[];
   sealedCount: number;
   revealThreshold: number;
+  boardSlug?: string;
+  awardId?: string;
+  awardTitle?: string;
+  seasonClosed?: boolean;
   onInspect: (entry: EntryDTO) => void;
 }
 
@@ -18,12 +23,32 @@ export function RevealedStandingsPanel({
   standings,
   sealedCount,
   revealThreshold,
+  boardSlug,
+  awardId,
+  awardTitle,
+  seasonClosed = false,
   onInspect,
 }: RevealedStandingsPanelProps) {
+  const [shareTarget, setShareTarget] = useState<WinnerShareTarget | null>(null);
+
   if (standings.length === 0) return null;
 
   const top3 = standings.slice(0, 3);
   const maxScore = Math.max(1, standings[0]?.totalScore ?? 1);
+  const canShareWinner = Boolean(boardSlug && awardId && awardTitle && top3[0]);
+
+  const openShareModal = () => {
+    if (!boardSlug || !awardId || !awardTitle) return;
+    setShareTarget({
+      boardSlug,
+      awardId,
+      awardTitle,
+      winnerLabel: top3[0]
+        ? `${formatDeckDisplayName(top3[0].entry.deckName, top3[0].entry.commanderName)} (${top3[0].owner.name})`
+        : null,
+      seasonClosed,
+    });
+  };
 
   return (
     <section
@@ -31,9 +56,36 @@ export function RevealedStandingsPanel({
       aria-label="Revealed category standings"
     >
       <div className="vote-standings-header">
-        <h2 className="font-display vote-standings-heading">
-          REVEALED STANDINGS ({standings.length})
-        </h2>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            width: "100%",
+          }}
+        >
+          <h2 className="font-display vote-standings-heading">
+            REVEALED STANDINGS ({standings.length})
+          </h2>
+          {canShareWinner && (
+            <button
+              type="button"
+              onClick={openShareModal}
+              className="bb-btn-secondary"
+              style={{
+                padding: "5px 11px",
+                fontSize: "0.7rem",
+                borderColor: "var(--bb-lime)",
+                color: "var(--bb-lime)",
+              }}
+              data-testid="revealed-standings-share-btn"
+            >
+              Share Card
+            </button>
+          )}
+        </div>
         <span className="vote-standings-sub">
           Only decks with {revealThreshold}+ distinct voters appear here. Art: Scryfall / WotC — tap any card to view full card.
         </span>
@@ -41,7 +93,12 @@ export function RevealedStandingsPanel({
 
       <div className="podium-trio" style={{ marginBottom: 20 }}>
         <PodiumColumn standing={top3[1]} place={2} onInspect={onInspect} />
-        <PodiumColumn standing={top3[0]} place={1} onInspect={onInspect} />
+        <PodiumColumn
+          standing={top3[0]}
+          place={1}
+          onInspect={onInspect}
+          onShare={canShareWinner ? openShareModal : undefined}
+        />
         <PodiumColumn standing={top3[2]} place={3} onInspect={onInspect} />
       </div>
 
@@ -188,6 +245,8 @@ export function RevealedStandingsPanel({
           revealThreshold={revealThreshold}
         />
       </div>
+
+      <WinnerShareModal target={shareTarget} onClose={() => setShareTarget(null)} />
     </section>
   );
 }
@@ -196,10 +255,12 @@ function PodiumColumn({
   standing,
   place,
   onInspect,
+  onShare,
 }: {
   standing?: AwardStandingDTO;
   place: 1 | 2 | 3;
   onInspect: (entry: EntryDTO) => void;
+  onShare?: () => void;
 }) {
   const height = place === 1 ? 94 : place === 2 ? 78 : 68;
   const cardWidth = place === 1 ? 140 : 118;
@@ -282,6 +343,23 @@ function PodiumColumn({
             >
               {standing.totalScore} PTS · 🧂 {standing.upvoteCount}
             </div>
+            {place === 1 && onShare && (
+              <div style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  onClick={onShare}
+                  className="bb-btn-secondary"
+                  style={{
+                    padding: "3px 8px",
+                    fontSize: "0.64rem",
+                    borderColor: "var(--bb-lime)",
+                    color: "var(--bb-lime)",
+                  }}
+                >
+                  Share Card
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

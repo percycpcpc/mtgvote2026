@@ -2,6 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import {
+  ALL_AWARD_TEMPLATES,
+  SEASON_PRESET_META,
+  type NextSeasonPresetId,
+  type SeasonPresetId,
+} from "@/lib/award-templates";
 import { DECK_COMMENT_KIND_META, formatRelativeCommentTime } from "@/lib/comments";
 import type {
   AdminDeckCommentDTO,
@@ -10,6 +16,7 @@ import type {
   EntryDTO,
 } from "@/lib/types";
 import { AwardHeroBanner } from "./AwardHeroBanner";
+import { BoardRoastNotebook } from "./BoardRoastNotebook";
 import { DecoDivider, getAwardAccent } from "./Ornaments";
 
 interface HostBoardDetailResponse {
@@ -141,9 +148,14 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
   const [closingSeason, setClosingSeason] = useState(false);
   const [paymentGateMessage, setPaymentGateMessage] = useState<string | null>(null);
   const [nextSeasonTitle, setNextSeasonTitle] = useState("");
-  const [copyAwardsNext, setCopyAwardsNext] = useState(true);
+  const [nextSeasonPreset, setNextSeasonPreset] = useState<NextSeasonPresetId>("full_season");
+  const [nextMonthlyTemplateKey, setNextMonthlyTemplateKey] = useState<string>("saltmine");
+  const [copyNomineesNext, setCopyNomineesNext] = useState(false);
   const [startingNext, setStartingNext] = useState(false);
   const [billingLoading, setBillingLoading] = useState(false);
+  const [draftPresetChoice, setDraftPresetChoice] = useState<SeasonPresetId>("lightning_roast");
+  const [draftMonthlyKey, setDraftMonthlyKey] = useState<string>("saltmine");
+  const [applyingDraftPreset, setApplyingDraftPreset] = useState(false);
 
   // Invites state
   const [inviteMaxUses, setInviteMaxUses] = useState(30);
@@ -323,7 +335,11 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title: nextSeasonTitle.trim() || undefined,
-            copyAwards: copyAwardsNext,
+            preset: nextSeasonPreset,
+            copyAwards: nextSeasonPreset === "clone",
+            monthlyTemplateKey:
+              nextSeasonPreset === "monthly_meme" ? nextMonthlyTemplateKey : undefined,
+            copyNominees: copyNomineesNext,
           }),
         }
       );
@@ -332,6 +348,7 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
         season?: { id: string; number: number; title: string };
         awardsCount?: number;
         rosterCount?: number;
+        nomineesCount?: number;
         error?: string;
         message?: string;
       };
@@ -345,13 +362,54 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
         showNotice("error", json.message || json.error || "Unable to start next season.");
         return;
       }
+      const carriedNomineesText =
+        (json.nomineesCount ?? 0) > 0
+          ? ` and ${json.nomineesCount} carried-over nominees (0 votes/comments)`
+          : " (0 votes)";
       showNotice(
         "success",
-        `Created ${json.season.title} draft with ${json.rosterCount ?? 0} carried-over players and ${json.awardsCount ?? 0} cloned awards (0 votes).`
+        `Created ${json.season.title} draft with ${json.rosterCount ?? 0} players, ${json.awardsCount ?? 0} ${
+          json.awardsCount === 1 ? "award" : "awards"
+        }${carriedNomineesText}.`
       );
       await loadBoard(json.season.id);
     } finally {
       setStartingNext(false);
+    }
+  };
+
+  const handleApplyDraftPreset = async () => {
+    if (!data?.selectedSeason || data.selectedSeason.status !== "DRAFT") return;
+    setApplyingDraftPreset(true);
+    try {
+      const res = await fetch(`/api/host/boards/${encodeURIComponent(boardId)}/awards`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          seasonId: data.selectedSeason.id,
+          preset: draftPresetChoice,
+          monthlyTemplateKey:
+            draftPresetChoice === "monthly_meme" ? draftMonthlyKey : undefined,
+        }),
+      });
+      const json = (await res.json()) as {
+        awards?: AwardDTO[];
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        showNotice("error", json.message || json.error || "Unable to apply season preset.");
+        return;
+      }
+      showNotice(
+        "success",
+        `Applied preset to draft (${json.awards?.length ?? 0} ${
+          json.awards?.length === 1 ? "category" : "categories"
+        }).`
+      );
+      await loadBoard(data.selectedSeason.id);
+    } finally {
+      setApplyingDraftPreset(false);
     }
   };
 
@@ -768,6 +826,13 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
               >
                 Player Lobby →
               </Link>
+              <Link
+                href={`/b/${encodeURIComponent(data.board.slug)}/hall`}
+                className="bb-btn-secondary"
+                style={{ padding: "8px 13px", fontSize: "0.74rem" }}
+              >
+                Hall of Fame →
+              </Link>
               {season && (
                 <Link
                   href={`/b/${encodeURIComponent(data.board.slug)}/s/${season.number}/ceremony`}
@@ -1092,7 +1157,7 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                 </div>
 
                 {!hasAnyActiveSeason && (
-                  <form onSubmit={handleStartNextSeason}>
+                  <form onSubmit={handleStartNextSeason} data-testid="start-next-season-form">
                     <label htmlFor="next-season-title" className="bb-label">
                       Start Season {season.number + 1} Draft
                     </label>
@@ -1104,14 +1169,112 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                       onChange={(e) => setNextSeasonTitle(e.target.value)}
                       placeholder={`Season ${season.number + 1}`}
                       className="bb-input"
-                      style={{ marginBottom: 10 }}
+                      style={{ marginBottom: 12 }}
                     />
+
+                    <div className="bb-label" style={{ marginBottom: 6 }}>
+                      Season Template Preset
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+                        gap: 8,
+                        marginBottom: 10,
+                      }}
+                    >
+                      {[
+                        ...SEASON_PRESET_META,
+                        {
+                          id: "clone" as const,
+                          label: `Clone Season ${season.number}`,
+                          badge: "EXACT COPY",
+                          description: "Keep the exact custom order & titles from last season.",
+                        },
+                      ].map((opt) => {
+                        const active = nextSeasonPreset === opt.id;
+                        return (
+                          <label
+                            key={opt.id}
+                            data-testid={`next-preset-${opt.id}`}
+                            style={{
+                              display: "flex",
+                              gap: 7,
+                              padding: "8px 10px",
+                              borderRadius: 4,
+                              backgroundColor: "var(--bb-surface-deep)",
+                              border: active
+                                ? "2px solid var(--bb-lime)"
+                                : "1px solid var(--bb-border)",
+                              cursor: "pointer",
+                              alignItems: "flex-start",
+                            }}
+                          >
+                            <input
+                              type="radio"
+                              name="next-season-preset"
+                              value={opt.id}
+                              checked={active}
+                              onChange={() => setNextSeasonPreset(opt.id)}
+                              style={{ marginTop: 2 }}
+                            />
+                            <div>
+                              <div
+                                className="font-display"
+                                style={{
+                                  fontSize: "0.7rem",
+                                  color: active ? "var(--bb-lime)" : "var(--bb-ink)",
+                                }}
+                              >
+                                {opt.label}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "0.7rem",
+                                  color: "var(--bb-ink-muted)",
+                                  marginTop: 2,
+                                  lineHeight: 1.3,
+                                }}
+                              >
+                                {opt.badge}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {nextSeasonPreset === "monthly_meme" && (
+                      <div style={{ marginBottom: 10 }}>
+                        <label htmlFor="next-monthly-template" className="bb-label">
+                          Monthly Spotlight Award (1 of 11 Templates)
+                        </label>
+                        <select
+                          id="next-monthly-template"
+                          value={nextMonthlyTemplateKey}
+                          onChange={(e) => setNextMonthlyTemplateKey(e.target.value)}
+                          className="bb-select"
+                          data-testid="next-monthly-template-select"
+                        >
+                          {ALL_AWARD_TEMPLATES.map((tpl) => (
+                            <option
+                              key={tpl.templateKey}
+                              value={tpl.templateKey}
+                              style={{ backgroundColor: "#10192e" }}
+                            >
+                              {String(tpl.artKey).padStart(2, "0")}. {tpl.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <label
                       style={{
                         display: "flex",
-                        alignItems: "center",
+                        alignItems: "flex-start",
                         gap: 8,
-                        fontSize: "0.84rem",
+                        fontSize: "0.82rem",
                         color: "var(--bb-ink-soft)",
                         marginBottom: 12,
                         cursor: "pointer",
@@ -1119,10 +1282,18 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
                     >
                       <input
                         type="checkbox"
-                        checked={copyAwardsNext}
-                        onChange={(e) => setCopyAwardsNext(e.target.checked)}
+                        checked={copyNomineesNext}
+                        onChange={(e) => setCopyNomineesNext(e.target.checked)}
+                        data-testid="copy-nominees-checkbox"
+                        style={{ marginTop: 3 }}
                       />
-                      Clone award categories in order (keeps art &amp; template lineage; 0 votes carried over)
+                      <span>
+                        <strong style={{ color: "var(--bb-ink)" }}>
+                          Copy eligible nominees from Season {season.number}
+                        </strong>{" "}
+                        — clones active pilots&apos; commanders into the new draft with 0 votes
+                        and 0 comments (handy for recurring monthly pods).
+                      </span>
                     </label>
                     <button
                       type="submit"
@@ -1594,6 +1765,76 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
             )}
           </div>
 
+          {season?.status === "DRAFT" && (
+            <div
+              data-testid="draft-preset-switcher"
+              style={{
+                marginBottom: 14,
+                padding: "12px 14px",
+                borderRadius: 4,
+                backgroundColor: "var(--bb-surface-deep)",
+                border: "1px solid var(--bb-cyan)",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "flex-end",
+                gap: 10,
+              }}
+            >
+              <div style={{ flex: "1 1 200px" }}>
+                <label htmlFor="draft-preset-select" className="bb-label">
+                  Swap Draft Preset
+                </label>
+                <select
+                  id="draft-preset-select"
+                  value={draftPresetChoice}
+                  onChange={(e) => setDraftPresetChoice(e.target.value as SeasonPresetId)}
+                  className="bb-select"
+                >
+                  {SEASON_PRESET_META.map((opt) => (
+                    <option key={opt.id} value={opt.id} style={{ backgroundColor: "#10192e" }}>
+                      {opt.label} ({opt.badge})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {draftPresetChoice === "monthly_meme" && (
+                <div style={{ flex: "1 1 220px" }}>
+                  <label htmlFor="draft-monthly-template" className="bb-label">
+                    Monthly Award Pick
+                  </label>
+                  <select
+                    id="draft-monthly-template"
+                    value={draftMonthlyKey}
+                    onChange={(e) => setDraftMonthlyKey(e.target.value)}
+                    className="bb-select"
+                  >
+                    {ALL_AWARD_TEMPLATES.map((tpl) => (
+                      <option
+                        key={tpl.templateKey}
+                        value={tpl.templateKey}
+                        style={{ backgroundColor: "#10192e" }}
+                      >
+                        {String(tpl.artKey).padStart(2, "0")}. {tpl.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={applyingDraftPreset}
+                onClick={() => void handleApplyDraftPreset()}
+                className="bb-btn-secondary"
+                style={{ padding: "8px 14px", fontSize: "0.74rem" }}
+                data-testid="apply-draft-preset-btn"
+              >
+                {applyingDraftPreset ? "APPLYING..." : "Apply Preset"}
+              </button>
+            </div>
+          )}
+
           {addAwardOpen && canEditAwards && (
             <form
               onSubmit={handleCreateAward}
@@ -1947,6 +2188,17 @@ export function HostBoardDetailClient({ boardId }: { boardId: string }) {
             )}
           </div>
         </section>
+
+        {/* POD ROAST NOTEBOOK (HOST VIEW) */}
+        <div>
+          <DecoDivider label="POD ROAST NOTEBOOK — PIN & MODERATE" />
+          <BoardRoastNotebook
+            boardSlug={data.board.slug}
+            seasonId={season?.id ?? null}
+            entries={data.entries.filter((e) => !e.hiddenAt)}
+            variant="host"
+          />
+        </div>
 
         {/* TABLE TALK MODERATION */}
         <section className="bb-panel bb-panel--pink" style={{ padding: "20px" }}>
