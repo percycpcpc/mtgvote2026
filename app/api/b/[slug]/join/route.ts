@@ -113,6 +113,13 @@ export async function GET(
         writeAccess,
         invite: inviteInfo,
         currentMemberId,
+        boundMemberId: currentUserId
+          ? (membersRaw.find(
+              (m) =>
+                ((m as { claimedByUserId?: string | null }).claimedByUserId ?? null) ===
+                currentUserId
+            )?.id ?? null)
+          : null,
         members: membersRaw.map((m) => {
           const claimedByUserId =
             (m as { claimedByUserId?: string | null }).claimedByUserId ?? null;
@@ -280,6 +287,25 @@ export async function POST(
         };
       }
 
+      const boundSeat =
+        requireVerifiedPlayers && verifiedUserId
+          ? await tx.member.findFirst({
+              where: {
+                boardId: ctx.board.id,
+                claimedByUserId: verifiedUserId,
+                retiredAt: null,
+              },
+              orderBy: { createdAt: "asc" },
+            })
+          : null;
+
+      const buildAccountAlreadyBoundError = (seat: NonNullable<typeof boundSeat>) => ({
+        error: "ACCOUNT_ALREADY_BOUND" as const,
+        message: `Your verified account is already bound to ${seat.name} on this board. Choose ${seat.name} to return to your seat, or sign out to use a different account.`,
+        boundMember: serializeMember(seat),
+        status: 409 as const,
+      });
+
       const consumeInviteAtomically = async (): Promise<
         | { ok: true }
         | { error: "INVITE_EXHAUSTED"; message: string; status: 410 }
@@ -355,6 +381,16 @@ export async function POST(
           (existingMember as { claimedByUserId?: string | null }).claimedByUserId ?? null;
         let shouldRevokeExistingSessions = false;
         let nextClaimedByUserId: string | null | undefined = undefined;
+
+        if (
+          requireVerifiedPlayers &&
+          verifiedUserId &&
+          boundSeat &&
+          existingMember.id !== boundSeat.id &&
+          existingClaimedByUserId !== verifiedUserId
+        ) {
+          return buildAccountAlreadyBoundError(boundSeat);
+        }
 
         if (reservedMemberId) {
           // Personal reserved invite recovers/rebinds the seat and revokes older sessions
@@ -471,6 +507,10 @@ export async function POST(
           });
         }
       } else if (requestedName) {
+        if (requireVerifiedPlayers && verifiedUserId && boundSeat) {
+          return buildAccountAlreadyBoundError(boundSeat);
+        }
+
         const cleanedName = requestedName.trim();
         const duplicateBoardMember = await tx.member.findFirst({
           where: {
@@ -586,6 +626,9 @@ export async function POST(
           message: txResult.message,
           ...("existingMember" in txResult && txResult.existingMember
             ? { existingMember: txResult.existingMember }
+            : {}),
+          ...("boundMember" in txResult && txResult.boundMember
+            ? { boundMember: txResult.boundMember }
             : {}),
         },
         { status: txResult.status }

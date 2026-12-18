@@ -117,7 +117,26 @@ export async function POST(request: NextRequest) {
 
     const color = pickNextPaletteColor(allMembers.map((m) => m.color));
 
-    const { member, playerSession } = await prisma.$transaction(async (tx) => {
+    const txResult = await prisma.$transaction(async (tx) => {
+      if (scope && verifiedUserId) {
+        const boundSeat = await tx.member.findFirst({
+          where: {
+            boardId: scope.boardId,
+            claimedByUserId: verifiedUserId,
+            retiredAt: null,
+          },
+          orderBy: { createdAt: "asc" },
+        });
+        if (boundSeat) {
+          return {
+            error: "ACCOUNT_ALREADY_BOUND" as const,
+            message: `Your verified account is already bound to ${boundSeat.name} on this board. Choose ${boundSeat.name} to return to your seat, or sign out to use a different account.`,
+            boundMember: serializeMember(boundSeat),
+            status: 409 as const,
+          };
+        }
+      }
+
       const createdMember = await tx.member.create({
         data: {
           ...(scope ? { boardId: scope.boardId } : {}),
@@ -161,8 +180,21 @@ export async function POST(request: NextRequest) {
           })
         : null;
 
-      return { member: createdMember, playerSession: sess };
+      return { ok: true as const, member: createdMember, playerSession: sess };
     });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        {
+          error: txResult.error,
+          message: txResult.message,
+          boundMember: txResult.boundMember,
+        },
+        { status: txResult.status }
+      );
+    }
+
+    const { member, playerSession } = txResult;
 
     const res = NextResponse.json({ member: serializeMember(member) }, { status: 201 });
     if (playerSession) {

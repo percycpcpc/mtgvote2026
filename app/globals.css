@@ -1976,9 +1976,25 @@ button:disabled {
   transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
 }
 
-.picker-chip:hover {
+.picker-chip:hover:not(:disabled) {
   border-color: var(--bb-cyan);
   transform: translateY(-1px);
+}
+
+.picker-chip[data-owned="true"] {
+  border: 2px solid var(--bb-lime);
+  background-color: #132232;
+  box-shadow: 3px 3px 0 var(--bb-lime);
+}
+
+.picker-chip[data-owned="true"]:hover:not(:disabled) {
+  border-color: var(--bb-lime);
+  box-shadow: 4px 4px 0 var(--bb-lime);
+}
+
+.picker-chip[data-unavailable="true"] {
+  border-style: dashed;
+  opacity: 0.52;
 }
 
 .picker-chip[data-active="true"] {

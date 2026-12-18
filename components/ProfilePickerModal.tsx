@@ -12,6 +12,7 @@ export function ProfilePickerModal({
   open,
   members,
   currentActorId,
+  boundMemberId = null,
   claimedMemberIds = [],
   freeClaim = false,
   canWrite = true,
@@ -30,6 +31,7 @@ export function ProfilePickerModal({
   open: boolean;
   members: MemberDTO[];
   currentActorId: string | null;
+  boundMemberId?: string | null;
   claimedMemberIds?: string[];
   freeClaim?: boolean;
   canWrite?: boolean;
@@ -42,13 +44,21 @@ export function ProfilePickerModal({
   subtitle?: string;
   onClaimMember: (
     member: MemberDTO
-  ) => Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    boundMember?: MemberDTO;
+    requiresVerification?: boolean;
+  }>;
   onCreateMember: (
     name: string
   ) => Promise<{
     ok: boolean;
     member?: MemberDTO;
     existingMember?: MemberDTO;
+    boundMember?: MemberDTO;
+    code?: string;
     error?: string;
     requiresVerification?: boolean;
   }>;
@@ -62,6 +72,8 @@ export function ProfilePickerModal({
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gateNotice, setGateNotice] = useState<string | null>(null);
+  const [detectedBoundMember, setDetectedBoundMember] =
+    useState<MemberDTO | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const gateContainerRef = useRef<HTMLDivElement | null>(null);
@@ -71,8 +83,32 @@ export function ProfilePickerModal({
 
   const claimedSet = new Set(claimedMemberIds);
   const isVerifiedSignedIn = Boolean(verifiedAuth?.user);
+  const isVerifiedSignedOut = Boolean(
+    requireVerifiedPlayers && verifiedAuth !== null && !verifiedAuth.user
+  );
   const needsVerificationToClaim = Boolean(
     requireVerifiedPlayers && !isVerifiedSignedIn
+  );
+  const effectiveBoundMemberId = isVerifiedSignedOut
+    ? null
+    : (boundMemberId ??
+        members.find((m) => m.isVerifiedOwnedByViewer)?.id ??
+        detectedBoundMember?.id ??
+        null);
+  const isMemberOwnedByViewer = (m: MemberDTO): boolean => {
+    if (isVerifiedSignedOut) return false;
+    return Boolean(
+      m.isVerifiedOwnedByViewer ||
+        (effectiveBoundMemberId && m.id === effectiveBoundMemberId)
+    );
+  };
+  const ownedBoundMember =
+    (effectiveBoundMemberId
+      ? (members.find((m) => m.id === effectiveBoundMemberId) ??
+        detectedBoundMember)
+      : null) ?? null;
+  const hasVerifiedBoundSeat = Boolean(
+    requireVerifiedPlayers && isVerifiedSignedIn && ownedBoundMember
   );
 
   useEffect(() => {
@@ -108,6 +144,7 @@ export function ProfilePickerModal({
       setShowAddForm(false);
       setError(null);
       setGateNotice(null);
+      setDetectedBoundMember(null);
       setName("");
       setClaimingId(null);
       const prev = previousFocusRef.current;
@@ -123,8 +160,21 @@ export function ProfilePickerModal({
       setGateNotice(null);
     } else if (needsVerificationToClaim) {
       setShowAddForm(false);
+      setDetectedBoundMember(null);
     }
   }, [isVerifiedSignedIn, needsVerificationToClaim]);
+
+  useEffect(() => {
+    if (hasVerifiedBoundSeat) {
+      setShowAddForm(false);
+    }
+  }, [hasVerifiedBoundSeat]);
+
+  useEffect(() => {
+    if (boundMemberId) {
+      setDetectedBoundMember(null);
+    }
+  }, [boundMemberId]);
 
   useEffect(() => {
     if (open && showAddForm && !needsVerificationToClaim) {
@@ -163,6 +213,12 @@ export function ProfilePickerModal({
       focusSignInGate(`Sign in above to claim ${member.name}.`);
       return;
     }
+    if (hasVerifiedBoundSeat && ownedBoundMember && !isMemberOwnedByViewer(member)) {
+      setError(
+        `Your verified account is already bound to ${ownedBoundMember.name} on this board. Choose ${ownedBoundMember.name} to return to your seat, or sign out to use a different account.`
+      );
+      return;
+    }
     setClaimingId(member.id);
     setError(null);
     setGateNotice(null);
@@ -172,6 +228,10 @@ export function ProfilePickerModal({
         if (res.requiresVerification) {
           focusSignInGate(res.error || `Sign in above to claim ${member.name}.`);
         } else {
+          if (res.code === "ACCOUNT_ALREADY_BOUND" && res.boundMember) {
+            setDetectedBoundMember(res.boundMember);
+            setShowAddForm(false);
+          }
           setError(res.error || "Unable to claim that player seat.");
         }
       }
@@ -197,6 +257,13 @@ export function ProfilePickerModal({
       );
       return;
     }
+    if (hasVerifiedBoundSeat && ownedBoundMember) {
+      setShowAddForm(false);
+      setError(
+        `Your verified account is already bound to ${ownedBoundMember.name} on this board. Choose ${ownedBoundMember.name} to return to your seat, or sign out to use a different account.`
+      );
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setGateNotice(null);
@@ -209,6 +276,10 @@ export function ProfilePickerModal({
               "Sign in above with Discord or email to add yourself to the roster."
           );
         } else {
+          if (res.code === "ACCOUNT_ALREADY_BOUND" && res.boundMember) {
+            setDetectedBoundMember(res.boundMember);
+            setShowAddForm(false);
+          }
           setError(res.error || "Unable to add your name to the roster.");
         }
         return;
@@ -227,7 +298,8 @@ export function ProfilePickerModal({
     (requireVerifiedPlayers
       ? "Sign in with Discord or email to claim your seat and lock in your votes."
       : "No passwords needed — claim an unclaimed seat to issue your device session.");
-  const canShowAddPlayer = canWrite && !needsVerificationToClaim;
+  const canShowAddPlayer =
+    canWrite && !needsVerificationToClaim && !hasVerifiedBoundSeat;
   const isAddFormVisible =
     canShowAddPlayer && (showAddForm || members.length === 0);
 
@@ -325,9 +397,52 @@ export function ProfilePickerModal({
                   >
                     {needsVerificationToClaim
                       ? "Pod roster preview — sign in above to claim"
-                      : "Select your roster seat"}
+                      : hasVerifiedBoundSeat && ownedBoundMember
+                        ? "Your bound seat on this board"
+                        : "Select your roster seat"}
                   </div>
                 )}
+
+                {hasVerifiedBoundSeat && ownedBoundMember && canWrite && (
+                  <div
+                    data-testid="picker-bound-seat-notice"
+                    style={{
+                      marginTop: 12,
+                      padding: "9px 11px",
+                      borderRadius: 4,
+                      backgroundColor: "#101f24",
+                      border: "1px solid #c3fb56",
+                      color: "var(--bb-ink-soft)",
+                      fontSize: "0.8rem",
+                      lineHeight: 1.42,
+                    }}
+                  >
+                    {currentActorId === ownedBoundMember.id ? (
+                      <>
+                        Your verified account is bound to{" "}
+                        <strong style={{ color: "#c3fb56" }}>
+                          {ownedBoundMember.name}
+                        </strong>{" "}
+                        on this board. Each verified account can claim one seat
+                        — sign out above to use a different account.
+                      </>
+                    ) : (
+                      <>
+                        Your verified account is already bound to{" "}
+                        <strong style={{ color: "#c3fb56" }}>
+                          {ownedBoundMember.name}
+                        </strong>{" "}
+                        on this board. Choose{" "}
+                        <strong style={{ color: "#f2f6ff" }}>
+                          {ownedBoundMember.name}
+                        </strong>{" "}
+                        to return to your seat, or sign out above to use a
+                        different account.
+                      </>
+                    )}
+                  </div>
+                )}
+
                 <div
                   className="picker-chips"
                   role="group"
@@ -335,28 +450,45 @@ export function ProfilePickerModal({
                 >
                   {members.map((m) => {
                     const active = m.id === currentActorId;
+                    const isMyVerifiedSeat = isMemberOwnedByViewer(m);
                     const claimedElsewhere =
-                      !freeClaim && !active && claimedSet.has(m.id);
+                      !freeClaim &&
+                      !active &&
+                      !isMyVerifiedSeat &&
+                      claimedSet.has(m.id);
+                    const lockedByBoundSeat =
+                      hasVerifiedBoundSeat && !isMyVerifiedSeat && !active;
                     const busy = claimingId === m.id;
                     const isPreviewOnly = needsVerificationToClaim && !active;
                     return (
                       <button
                         key={m.id}
                         type="button"
-                        disabled={busy || (!active && !canWrite)}
+                        disabled={
+                          busy ||
+                          (!active && !canWrite) ||
+                          lockedByBoundSeat
+                        }
                         onClick={() => void handleSelectSeat(m)}
                         className="picker-chip"
                         data-active={active ? "true" : "false"}
+                        data-owned={isMyVerifiedSeat ? "true" : "false"}
+                        data-unavailable={lockedByBoundSeat ? "true" : "false"}
                         data-preview={isPreviewOnly ? "true" : "false"}
+                        data-testid={`picker-seat-${m.name.toLowerCase().replace(/\s+/g, "-")}`}
                         style={isPreviewOnly ? { opacity: 0.82 } : undefined}
                         title={
                           active
                             ? "Active player session"
-                            : isPreviewOnly
-                              ? `Sign in above to claim ${m.name}`
-                              : claimedElsewhere
-                                ? "Claimed on another device — ask your host for a recovery link"
-                                : `Claim ${m.name}`
+                            : isMyVerifiedSeat
+                              ? `Your verified seat — tap to resume as ${m.name}`
+                              : isPreviewOnly
+                                ? `Sign in above to claim ${m.name}`
+                                : lockedByBoundSeat && ownedBoundMember
+                                  ? `Your verified account is already bound to ${ownedBoundMember.name} on this board`
+                                  : claimedElsewhere
+                                    ? "Claimed by another player — ask your host for a recovery link"
+                                    : `Claim ${m.name}`
                         }
                       >
                         <span
@@ -367,6 +499,23 @@ export function ProfilePickerModal({
                           }}
                         />
                         <span>{busy ? "Claiming..." : m.name}</span>
+                        {isMyVerifiedSeat && (
+                          <span
+                            data-testid="picker-your-seat-badge"
+                            className="font-display"
+                            style={{
+                              fontSize: "0.6rem",
+                              padding: "2px 6px",
+                              borderRadius: 2,
+                              letterSpacing: "0.04em",
+                              backgroundColor: active ? "#0e172a" : "#c3fb56",
+                              color: active ? "#c3fb56" : "#0e172a",
+                              border: "1px solid #0A1020",
+                            }}
+                          >
+                            YOUR SEAT
+                          </span>
+                        )}
                         {active && <span style={{ fontSize: "0.78rem" }}>✓</span>}
                         {claimedElsewhere && (
                           <span
@@ -376,7 +525,21 @@ export function ProfilePickerModal({
                               marginLeft: 2,
                             }}
                           >
-                            🔒
+                            {lockedByBoundSeat ? "🔒 Claimed" : "🔒"}
+                          </span>
+                        )}
+                        {!claimedElsewhere && lockedByBoundSeat && (
+                          <span
+                            style={{
+                              fontSize: "0.66rem",
+                              color: "var(--bb-ink-muted)",
+                              border: "1px solid var(--bb-border-subtle)",
+                              padding: "1px 5px",
+                              borderRadius: 2,
+                              marginLeft: 2,
+                            }}
+                          >
+                            Unavailable
                           </span>
                         )}
                       </button>

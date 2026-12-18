@@ -70,13 +70,21 @@ interface GalaContextValue {
   setActorId: (id: string | null) => void;
   claimMemberSeat: (
     member: MemberDTO
-  ) => Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    boundMember?: MemberDTO;
+    requiresVerification?: boolean;
+  }>;
   createAndJoinMember: (
     name: string
   ) => Promise<{
     ok: boolean;
     member?: MemberDTO;
     existingMember?: MemberDTO;
+    boundMember?: MemberDTO;
+    code?: string;
     error?: string;
     requiresVerification?: boolean;
   }>;
@@ -346,7 +354,13 @@ export function GalaProvider({
   const claimMemberSeat = useCallback(
     async (
       member: MemberDTO
-    ): Promise<{ ok: boolean; error?: string; requiresVerification?: boolean }> => {
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      code?: string;
+      boundMember?: MemberDTO;
+      requiresVerification?: boolean;
+    }> => {
       try {
         const res = await fetch(
           `/api/b/${encodeURIComponent(effectiveBoardSlug)}/join`,
@@ -359,6 +373,7 @@ export function GalaProvider({
         const json = (await res.json().catch(() => ({}))) as {
           error?: string;
           message?: string;
+          boundMember?: MemberDTO;
         };
         if (res.status === 401 && json.error === "PLAYER_VERIFICATION_REQUIRED") {
           const refreshed = await refreshVerifiedAuth();
@@ -370,6 +385,19 @@ export function GalaProvider({
             ok: false,
             requiresVerification: true,
             error: `Sign in above to claim ${member.name}.`,
+          };
+        }
+        if (res.status === 409 && json.error === "ACCOUNT_ALREADY_BOUND") {
+          await Promise.all([refreshBootstrap(), refreshVerifiedAuth()]);
+          return {
+            ok: false,
+            code: "ACCOUNT_ALREADY_BOUND",
+            boundMember: json.boundMember,
+            error:
+              json.message ||
+              (json.boundMember
+                ? `Your verified account is already bound to ${json.boundMember.name} on this board. Choose ${json.boundMember.name} to return to your seat, or sign out to use a different account.`
+                : "Your verified account is already bound to another seat on this board."),
           };
         }
         if (!res.ok) {
@@ -398,6 +426,8 @@ export function GalaProvider({
       ok: boolean;
       member?: MemberDTO;
       existingMember?: MemberDTO;
+      boundMember?: MemberDTO;
+      code?: string;
       error?: string;
       requiresVerification?: boolean;
     }> => {
@@ -413,6 +443,7 @@ export function GalaProvider({
         const json = (await res.json().catch(() => ({}))) as {
           member?: MemberDTO;
           existingMember?: MemberDTO;
+          boundMember?: MemberDTO;
           error?: string;
           message?: string;
         };
@@ -426,6 +457,19 @@ export function GalaProvider({
             ok: false,
             requiresVerification: true,
             error: "Sign in above with Discord or email to add yourself to the roster.",
+          };
+        }
+        if (res.status === 409 && json.error === "ACCOUNT_ALREADY_BOUND") {
+          await Promise.all([refreshBootstrap(), refreshVerifiedAuth()]);
+          return {
+            ok: false,
+            code: "ACCOUNT_ALREADY_BOUND",
+            boundMember: json.boundMember,
+            error:
+              json.message ||
+              (json.boundMember
+                ? `Your verified account is already bound to ${json.boundMember.name} on this board. Choose ${json.boundMember.name} to return to your seat, or sign out to use a different account.`
+                : "Your verified account is already bound to another seat on this board."),
           };
         }
         if (res.status === 409 && json.existingMember) {
@@ -493,9 +537,10 @@ export function GalaProvider({
       setProfilePickerOpen(true);
       if (requireVerifiedPlayers) {
         void refreshVerifiedAuth();
+        void refreshBootstrap();
       }
     },
-    [requireVerifiedPlayers, refreshVerifiedAuth]
+    [requireVerifiedPlayers, refreshVerifiedAuth, refreshBootstrap]
   );
 
   const openNominateModal = useCallback(
@@ -694,6 +739,7 @@ export function GalaProvider({
         open={profilePickerOpen}
         members={bootstrap?.members ?? []}
         currentActorId={actorId}
+        boundMemberId={bootstrap?.boundMemberId ?? null}
         claimedMemberIds={claimedMemberIds}
         freeClaim={
           bootstrap?.board?.joinMode === "open_claim" &&
@@ -703,7 +749,13 @@ export function GalaProvider({
         boardSlug={effectiveBoardSlug}
         requireVerifiedPlayers={requireVerifiedPlayers}
         verifiedAuth={verifiedAuth}
-        onVerifiedAuthChange={setVerifiedAuth}
+        onVerifiedAuthChange={(next) => {
+          const prevUserId = verifiedAuth?.user?.id ?? null;
+          setVerifiedAuth(next);
+          if ((next.user?.id ?? null) !== prevUserId) {
+            void refreshBootstrap();
+          }
+        }}
         onVerifiedSignOutComplete={async () => {
           setLocalActorOverride(null);
           dismissLegacyClaim();

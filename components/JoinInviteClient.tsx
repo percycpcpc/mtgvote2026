@@ -44,6 +44,7 @@ interface JoinPreviewResponse {
     expiresAt?: string | null;
   } | null;
   currentMemberId: string | null;
+  boundMemberId?: string | null;
   members: JoinPreviewMember[];
 }
 
@@ -159,6 +160,7 @@ export function JoinInviteClient({
       const json = (await res.json()) as {
         ok?: boolean;
         member?: MemberDTO;
+        boundMember?: MemberDTO;
         error?: string;
         message?: string;
       };
@@ -172,6 +174,24 @@ export function JoinInviteClient({
         setAuthError(
           json.message || "Sign in with Discord or email to claim a seat."
         );
+        return;
+      }
+      if (res.status === 409 && json.error === "ACCOUNT_ALREADY_BOUND") {
+        setError(
+          json.message ||
+            "Your verified account is already bound to another seat on this board."
+        );
+        try {
+          const refreshed = await loadJoinData();
+          if (refreshed.ok) {
+            setPreview(refreshed.json);
+          }
+          if (refreshed.session) {
+            setAuthState(refreshed.session);
+          }
+        } catch {
+          // ignore transient reload error
+        }
         return;
       }
       if (!res.ok || !json.member) {
@@ -264,6 +284,9 @@ export function JoinInviteClient({
   const hasOwnedSeatElsewhere = preview.members.some((m) =>
     Boolean(m.isOwnedByCurrentUser && m.hasActiveSession)
   );
+  const ownedMember =
+    preview.members.find((m) => Boolean(m.isOwnedByCurrentUser)) ?? null;
+  const hasOwnedSeat = Boolean(requireVerified && authUser && ownedMember);
 
   const gateDescription = reservedMember ? (
     <>
@@ -442,7 +465,7 @@ export function JoinInviteClient({
                         border: "1px solid #c3fb56",
                       }}
                     >
-                      Your seat
+                      YOUR SEAT
                     </span>
                   )}
                 </div>
@@ -456,6 +479,30 @@ export function JoinInviteClient({
                     ? " Claiming it binds this seat to your verified account and revokes older device sessions."
                     : " Claiming it issues a fresh device session and revokes older sessions for this seat."}
                 </p>
+                {hasOwnedSeat &&
+                  ownedMember &&
+                  ownedMember.id !== reservedMember.id && (
+                    <div
+                      data-testid="join-reserved-conflict-note"
+                      style={{
+                        marginBottom: 12,
+                        padding: "8px 10px",
+                        borderRadius: 4,
+                        backgroundColor: "#1b1024",
+                        border: "1px solid var(--bb-pink)",
+                        color: "var(--bb-ink-soft)",
+                        fontSize: "0.78rem",
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      Your signed-in account is already bound to{" "}
+                      <strong style={{ color: "#c3fb56" }}>
+                        {ownedMember.name}
+                      </strong>{" "}
+                      on this board. Sign out above to use a different verified
+                      account for {reservedMember.name}.
+                    </div>
+                  )}
                 <button
                   type="button"
                   disabled={submitting}
@@ -476,8 +523,38 @@ export function JoinInviteClient({
                 {preview.members.length > 0 && (
                   <div style={{ marginBottom: 20 }}>
                     <div className="bb-label" style={{ marginBottom: 8 }}>
-                      Claim an existing seat on the roster
+                      {hasOwnedSeat && ownedMember
+                        ? "Your bound seat on this board"
+                        : "Claim an existing seat on the roster"}
                     </div>
+
+                    {hasOwnedSeat && ownedMember && (
+                      <div
+                        data-testid="join-account-bound-notice"
+                        style={{
+                          marginBottom: 10,
+                          padding: "9px 11px",
+                          borderRadius: 4,
+                          backgroundColor: "#101f24",
+                          border: "1px solid #c3fb56",
+                          color: "var(--bb-ink-soft)",
+                          fontSize: "0.8rem",
+                          lineHeight: 1.42,
+                        }}
+                      >
+                        Your verified account is already bound to{" "}
+                        <strong style={{ color: "#c3fb56" }}>
+                          {ownedMember.name}
+                        </strong>{" "}
+                        on this board. Choose{" "}
+                        <strong style={{ color: "#f2f6ff" }}>
+                          {ownedMember.name}
+                        </strong>{" "}
+                        to return to your seat, or sign out above to use a
+                        different account.
+                      </div>
+                    )}
+
                     <div
                       className="picker-chips"
                       role="group"
@@ -491,22 +568,33 @@ export function JoinInviteClient({
                           !m.isVerifiedBound;
                         const isLockedByOther =
                           !isOwned && !isFreeOpenClaim && m.isClaimed;
+                        const isBlockedByOwnSeat = hasOwnedSeat && !isOwned;
 
                         return (
                           <button
                             key={m.id}
                             type="button"
-                            disabled={submitting || isLockedByOther}
+                            disabled={
+                              submitting ||
+                              isLockedByOther ||
+                              isBlockedByOwnSeat
+                            }
                             onClick={() => void submitJoin({ memberId: m.id })}
                             className="picker-chip"
                             data-active={isOwned ? "true" : "false"}
+                            data-owned={isOwned ? "true" : "false"}
+                            data-unavailable={
+                              isBlockedByOwnSeat ? "true" : "false"
+                            }
                             data-testid={`join-seat-${m.name.toLowerCase().replace(/\s+/g, "-")}`}
                             title={
                               isOwned
                                 ? "Your verified seat — click to claim on this device"
-                                : isLockedByOther
-                                  ? "Claimed by another player — ask your host for a personal recovery link"
-                                  : `Claim ${m.name}`
+                                : isBlockedByOwnSeat && ownedMember
+                                  ? `Your verified account is already bound to ${ownedMember.name} on this board`
+                                  : isLockedByOther
+                                    ? "Claimed by another player — ask your host for a personal recovery link"
+                                    : `Claim ${m.name}`
                             }
                           >
                             <span
@@ -517,17 +605,18 @@ export function JoinInviteClient({
                             {isOwned && (
                               <span
                                 data-testid="your-seat-badge"
+                                className="font-display"
                                 style={{
-                                  fontSize: "0.66rem",
-                                  fontWeight: 800,
-                                  padding: "1px 6px",
+                                  fontSize: "0.62rem",
+                                  padding: "2px 6px",
                                   borderRadius: 2,
+                                  letterSpacing: "0.04em",
                                   backgroundColor: "#0e172a",
                                   color: "#c3fb56",
                                   border: "1px solid #0A1020",
                                 }}
                               >
-                                Your seat
+                                YOUR SEAT
                               </span>
                             )}
                             {isLockedByOther && (
@@ -538,6 +627,19 @@ export function JoinInviteClient({
                                 }}
                               >
                                 🔒 Claimed
+                              </span>
+                            )}
+                            {!isLockedByOther && isBlockedByOwnSeat && (
+                              <span
+                                style={{
+                                  fontSize: "0.66rem",
+                                  color: "var(--bb-ink-muted)",
+                                  border: "1px solid var(--bb-border-subtle)",
+                                  padding: "1px 5px",
+                                  borderRadius: 2,
+                                }}
+                              >
+                                Unavailable
                               </span>
                             )}
                           </button>
@@ -587,6 +689,12 @@ export function JoinInviteClient({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (hasOwnedSeat && ownedMember) {
+                      setError(
+                        `Your verified account is already bound to ${ownedMember.name} on this board. Choose ${ownedMember.name} to return to your seat, or sign out to use a different account.`
+                      );
+                      return;
+                    }
                     if (!newName.trim()) {
                       setError("Enter your name to join the roster.");
                       return;
@@ -604,6 +712,22 @@ export function JoinInviteClient({
                   <label htmlFor="join-new-player-name" className="bb-label">
                     Or join as a new player
                   </label>
+                  {hasOwnedSeat && ownedMember && (
+                    <p
+                      data-testid="join-create-disabled-note"
+                      style={{
+                        margin: "0 0 8px",
+                        fontSize: "0.78rem",
+                        color: "var(--bb-ink-muted)",
+                      }}
+                    >
+                      Disabled while your verified account is bound to{" "}
+                      <strong style={{ color: "var(--bb-ink-soft)" }}>
+                        {ownedMember.name}
+                      </strong>
+                      . Sign out above to add a different player.
+                    </p>
+                  )}
                   <div style={{ display: "flex", gap: 8 }}>
                     <input
                       id="join-new-player-name"
@@ -611,14 +735,23 @@ export function JoinInviteClient({
                       maxLength={40}
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Your name (e.g. Alex, Maya...)"
+                      placeholder={
+                        hasOwnedSeat && ownedMember
+                          ? `Already bound to ${ownedMember.name}`
+                          : "Your name (e.g. Alex, Maya...)"
+                      }
                       className="bb-input"
                       style={{ flex: 1 }}
-                      disabled={!canJoin || submitting}
+                      disabled={!canJoin || submitting || hasOwnedSeat}
                     />
                     <button
                       type="submit"
-                      disabled={!canJoin || submitting || !newName.trim()}
+                      disabled={
+                        !canJoin ||
+                        submitting ||
+                        hasOwnedSeat ||
+                        !newName.trim()
+                      }
                       className="bb-btn-primary"
                       style={{ flexShrink: 0 }}
                       data-testid="join-create-player-btn"

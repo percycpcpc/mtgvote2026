@@ -3,6 +3,7 @@ export interface MemberDTO {
   name: string;
   color: string;
   createdAt: string;
+  isVerifiedOwnedByViewer?: boolean;
 }
 
 export interface AwardDTO {
@@ -219,6 +220,7 @@ export interface BootstrapResponse {
   totalEnvelopesSealed: number;
   isAdmin: boolean;
   viewerMemberId?: string | null;
+  boundMemberId?: string | null;
   claimedMemberIds?: string[];
   board?: BoardSummaryDTO | null;
   season?: SeasonSummaryDTO | null;

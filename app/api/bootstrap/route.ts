@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getHostSession } from "@/lib/host-auth";
 import { getPlayerSession } from "@/lib/player-auth";
 import { getBootstrapData } from "@/lib/queries";
 import { resolveRequestBoardSeason } from "@/lib/request-scope";
@@ -9,10 +10,14 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const ctx = await resolveRequestBoardSeason(request);
-    // Reject viewerId query spoofing: resolve viewer strictly from PlayerSession cookie
-    const viewerId = ctx ? await getPlayerSession(ctx.board.id, request) : null;
+    // Reject viewerId query spoofing: resolve viewer strictly from PlayerSession + HostSession cookies
+    const [viewerId, hostSession] = await Promise.all([
+      ctx ? getPlayerSession(ctx.board.id, request) : Promise.resolve(null),
+      getHostSession(request),
+    ]);
+    const viewerUserId = hostSession?.user.id ?? null;
     const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : undefined;
-    const data = await getBootstrapData(viewerId, scope, ctx);
+    const data = await getBootstrapData(viewerId, scope, ctx, viewerUserId);
     return NextResponse.json(data, {
       headers: { "Cache-Control": "private, no-store" },
     });

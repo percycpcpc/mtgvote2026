@@ -151,7 +151,8 @@ function countSealedOverallEntries(
 export async function getBootstrapData(
   viewerId?: string | null,
   scope?: BoardSeasonScope,
-  ctx?: BoardSeasonContext | null
+  ctx?: BoardSeasonContext | null,
+  viewerUserId?: string | null
 ): Promise<BootstrapResponse> {
   const { activeScope, resolvedCtx } = await resolveScopeAndContext(scope, ctx);
   const memberWhere = activeScope ? { boardId: activeScope.boardId } : undefined;
@@ -210,14 +211,35 @@ export async function getBootstrapData(
     fetchClosedSeasonSnapshot(activeScope, resolvedCtx?.season.status),
   ]);
 
-  const members =
+  const activeMembersRaw = membersRaw.filter(
+    (m) => !("retiredAt" in m) || !m.retiredAt
+  );
+  const viewerOwnedMemberIdSet = new Set<string>();
+  if (viewerUserId) {
+    for (const m of activeMembersRaw) {
+      if ("claimedByUserId" in m && m.claimedByUserId === viewerUserId) {
+        viewerOwnedMemberIdSet.add(m.id);
+      }
+    }
+  }
+
+  const baseMembers =
     seasonMembersRaw.length > 0
       ? seasonMembersRaw
           .filter((sm) => sm.status === "active")
           .map(serializers.serializeSeasonMember)
-      : membersRaw
-          .filter((m) => !("retiredAt" in m) || !m.retiredAt)
-          .map(serializers.serializeMember);
+      : activeMembersRaw.map(serializers.serializeMember);
+
+  const members = baseMembers.map((m) => ({
+    ...m,
+    isVerifiedOwnedByViewer: viewerOwnedMemberIdSet.has(m.id),
+  }));
+
+  const boundMemberId = viewerUserId
+    ? (members.find((m) => viewerOwnedMemberIdSet.has(m.id))?.id ??
+      activeMembersRaw.find((m) => viewerOwnedMemberIdSet.has(m.id))?.id ??
+      null)
+    : null;
 
   const awards = awardsRaw.map(serializers.serializeAward);
   const entries = entriesRaw
@@ -348,6 +370,7 @@ export async function getBootstrapData(
       : totalEnvelopesSealed,
     isAdmin,
     viewerMemberId: viewerId ?? null,
+    boundMemberId,
     claimedMemberIds: mergedClaimedMemberIds,
     ...(resolvedCtx
       ? {

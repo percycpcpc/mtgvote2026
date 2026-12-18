@@ -70,6 +70,9 @@ interface MockSeason {
   number: number;
   title: string;
   status: string;
+  openedAt?: Date | null;
+  closedAt?: Date | null;
+  revision?: number;
 }
 
 interface MockMember {
@@ -324,6 +327,26 @@ const prismaMock = vi.hoisted(() => {
           return list.sort((a, b) => b.number - a.number)[0] ?? null;
         }
       ),
+      findMany: vi.fn(async ({ where }: { where: { boardId: string } }) => {
+        return db.seasons
+          .filter((s) => s.boardId === where.boardId)
+          .sort((a, b) => b.number - a.number);
+      }),
+    },
+    award: {
+      findMany: vi.fn(async () => []),
+    },
+    entry: {
+      findMany: vi.fn(async () => []),
+    },
+    ballot: {
+      findMany: vi.fn(async () => []),
+    },
+    upvote: {
+      findMany: vi.fn(async () => []),
+    },
+    voteEvent: {
+      findMany: vi.fn(async () => []),
     },
     member: {
       findMany: vi.fn(
@@ -346,16 +369,25 @@ const prismaMock = vi.hoisted(() => {
         async ({
           where,
         }: {
-          where: { boardId?: string; name?: { equals: string; mode?: string } };
+          where: {
+            boardId?: string;
+            name?: { equals: string; mode?: string };
+            claimedByUserId?: string | null;
+            retiredAt?: null;
+          };
         }) => {
-          return (
-            db.members.find(
+          const matches = db.members
+            .filter(
               (m) =>
                 (!where.boardId || m.boardId === where.boardId) &&
                 (!where.name ||
-                  m.name.toLowerCase() === where.name.equals.toLowerCase())
-            ) ?? null
-          );
+                  m.name.toLowerCase() === where.name.equals.toLowerCase()) &&
+                (where.claimedByUserId === undefined ||
+                  m.claimedByUserId === where.claimedByUserId) &&
+                (where.retiredAt === null ? m.retiredAt === null : true)
+            )
+            .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+          return matches[0] ?? null;
         }
       ),
       create: vi.fn(
@@ -542,6 +574,8 @@ import {
 import { OAUTH_STATE_COOKIE_NAME, verifyOAuthStateCookie } from "./oauth";
 import { PLAYER_COOKIE_NAME } from "./player-auth";
 import { GET as joinGet, POST as joinPost } from "@/app/api/b/[slug]/join/route";
+import { GET as bootstrapGet } from "@/app/api/bootstrap/route";
+import { POST as membersPost } from "@/app/api/members/route";
 import { POST as claimLegacyPost } from "@/app/api/b/[slug]/claim-legacy/route";
 import { GET as playerSessionGet } from "@/app/api/b/[slug]/auth/session/route";
 import { POST as playerAuthRequestPost } from "@/app/api/b/[slug]/auth/request/route";
@@ -718,6 +752,9 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
         number: 1,
         title: "Season 1",
         status: "OPEN",
+        openedAt: new Date("2026-12-01T00:00:00.000Z"),
+        closedAt: null,
+        revision: 1,
       },
       {
         id: "s-open",
@@ -725,6 +762,9 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
         number: 1,
         title: "2026 Jankies",
         status: "OPEN",
+        openedAt: new Date("2026-12-01T00:00:00.000Z"),
+        closedAt: null,
+        revision: 1,
       }
     );
 
@@ -1396,5 +1436,306 @@ describe("Phase 4: Verified Player Login (Discord / Email Magic Link)", () => {
     expect(logoutRes).toEqual({ ok: true });
     const calledUrls = mockFetch.mock.calls.map(([url]) => String(url)).sort();
     expect(calledUrls).toEqual(["/api/b/percylgs/logout", "/api/host/auth/logout"]);
+  });
+
+  describe("One verified seat per account per board", () => {
+    const USER_C_ID = "99999999-9999-4999-8999-999999999999";
+    const USER_C_SESSION_TOKEN = "user-c-session-token-abcdef123456";
+    const SEAT_SAM_ID = "aaaa1111-1111-4111-8111-111111111111";
+    const SEAT_KELLY_ID = "bbbb2222-2222-4222-8222-222222222222";
+    const OPEN_SEAT_DAVE_ID = "cccc3333-3333-4333-8333-333333333333";
+    const RESERVED_MAYA_TOKEN = "reserved-maya-recovery-token-xyz";
+
+    it("blocks an account bound to seat A from claiming unbound seat B (even after session sign-out) or creating a new player", async () => {
+      // User A binds Alex
+      const claimAlex = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { inviteToken: SHARED_INVITE_TOKEN, memberId: SEAT_ALEX_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(claimAlex.status).toBe(200);
+      expect(db.invites[0].usedCount).toBe(1);
+
+      // Revoke all PlayerSessions for Alex (simulating sign-out of seat while verified account stays signed in)
+      for (const s of db.playerSessions) {
+        s.revokedAt = new Date();
+      }
+
+      // User A attempts to claim unbound seat Maya -> 409 ACCOUNT_ALREADY_BOUND (invite NOT consumed)
+      const secondSeatRes = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { inviteToken: SHARED_INVITE_TOKEN, memberId: SEAT_MAYA_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(secondSeatRes.status).toBe(409);
+      const secondSeatJson = await secondSeatRes.json();
+      expect(secondSeatJson.error).toBe("ACCOUNT_ALREADY_BOUND");
+      expect(secondSeatJson.message).toContain("already bound to Alex on this board");
+      expect(secondSeatJson.boundMember?.id).toBe(SEAT_ALEX_ID);
+      expect(secondSeatJson.boundMember?.name).toBe("Alex");
+      expect(db.invites[0].usedCount).toBe(1);
+      expect(db.members.find((m) => m.id === SEAT_MAYA_ID)?.claimedByUserId).toBeNull();
+
+      // User A attempts to create a new player via POST /api/b/[slug]/join -> 409 ACCOUNT_ALREADY_BOUND
+      const createViaJoinRes = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { inviteToken: SHARED_INVITE_TOKEN, name: "Charlie" },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(createViaJoinRes.status).toBe(409);
+      const createViaJoinJson = await createViaJoinRes.json();
+      expect(createViaJoinJson.error).toBe("ACCOUNT_ALREADY_BOUND");
+      expect(createViaJoinJson.boundMember?.id).toBe(SEAT_ALEX_ID);
+      expect(db.invites[0].usedCount).toBe(1);
+      expect(db.members.find((m) => m.name === "Charlie")).toBeUndefined();
+
+      // User A attempts to create a new player via POST /api/members -> 409 ACCOUNT_ALREADY_BOUND
+      const createViaMembersRes = await membersPost(
+        reqWith("https://jankies.test/api/members?board=verified-pod", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { name: "Charlie" },
+        })
+      );
+      expect(createViaMembersRes.status).toBe(409);
+      const createViaMembersJson = await createViaMembersRes.json();
+      expect(createViaMembersJson.error).toBe("ACCOUNT_ALREADY_BOUND");
+      expect(createViaMembersJson.boundMember?.id).toBe(SEAT_ALEX_ID);
+      expect(db.members.find((m) => m.name === "Charlie")).toBeUndefined();
+    });
+
+    it("allows an account bound to seat A to reclaim seat A and issue a fresh PlayerSession even with a stale session for another seat", async () => {
+      db.members.find((m) => m.id === SEAT_ALEX_ID)!.claimedByUserId = USER_A_ID;
+
+      // Simulate an existing player cookie previously pointing to a different seat id
+      const staleRawToken = "stale-player-session-token-for-maya";
+      db.playerSessions.push({
+        id: "ps-stale-maya",
+        boardId: VERIFIED_BOARD_ID,
+        memberId: SEAT_MAYA_ID,
+        userId: null,
+        tokenHash: hashToken(staleRawToken),
+        expiresAt: future,
+        revokedAt: null,
+      });
+
+      const reclaimRes = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: {
+            [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN,
+            [PLAYER_COOKIE_NAME]: staleRawToken,
+          },
+          body: { memberId: SEAT_ALEX_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(reclaimRes.status).toBe(200);
+      expect(reclaimRes.headers.get("set-cookie")).toContain(`${PLAYER_COOKIE_NAME}=`);
+      const reclaimJson = await reclaimRes.json();
+      expect(reclaimJson.member.id).toBe(SEAT_ALEX_ID);
+      expect(db.members.find((m) => m.id === SEAT_ALEX_ID)?.claimedByUserId).toBe(USER_A_ID);
+      const latestSession = db.playerSessions[db.playerSessions.length - 1];
+      expect(latestSession.memberId).toBe(SEAT_ALEX_ID);
+      expect(latestSession.userId).toBe(USER_A_ID);
+      expect(latestSession.revokedAt).toBeNull();
+    });
+
+    it("preserves personal reserved recovery-link rebind for an unbound account while rejecting any account already owning a different seat", async () => {
+      db.users.push({
+        id: USER_C_ID,
+        email: "sam@pod.gg",
+        name: "Sam",
+        imageUrl: null,
+        googleSubject: null,
+        discordSubject: "discord-sam-3",
+        trialUsedAt: null,
+      });
+      db.userSessions.push({
+        id: "us-c",
+        userId: USER_C_ID,
+        tokenHash: hashToken(USER_C_SESSION_TOKEN),
+        expiresAt: future,
+        revokedAt: null,
+      });
+      db.members.push({
+        id: SEAT_SAM_ID,
+        boardId: VERIFIED_BOARD_ID,
+        name: "Sam",
+        color: "#fbbf24",
+        claimedByUserId: USER_C_ID,
+        retiredAt: null,
+        createdAt: new Date("2026-12-03T00:00:00.000Z"),
+      });
+      db.invites.push({
+        id: "inv-reserved-maya",
+        boardId: VERIFIED_BOARD_ID,
+        reservedMemberId: SEAT_MAYA_ID,
+        tokenHash: hashToken(RESERVED_MAYA_TOKEN),
+        expiresAt: future,
+        maxUses: 1,
+        usedCount: 0,
+        revokedAt: null,
+        createdAt: new Date(),
+      });
+
+      // User A claims Seat Alex
+      const claimAlex = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { memberId: SEAT_ALEX_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(claimAlex.status).toBe(200);
+
+      // User C (already owning Seat Sam) tries to use Alex's personal recovery link -> 409 ACCOUNT_ALREADY_BOUND
+      const userCBlocked = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_C_SESSION_TOKEN },
+          body: { inviteToken: RESERVED_RECOVERY_TOKEN, memberId: SEAT_ALEX_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(userCBlocked.status).toBe(409);
+      const userCJson = await userCBlocked.json();
+      expect(userCJson.error).toBe("ACCOUNT_ALREADY_BOUND");
+      expect(userCJson.boundMember?.id).toBe(SEAT_SAM_ID);
+      expect(db.invites.find((i) => i.id === "inv-reserved-alex")?.usedCount).toBe(0);
+      expect(db.members.find((m) => m.id === SEAT_ALEX_ID)?.claimedByUserId).toBe(USER_A_ID);
+
+      // User A (already owning Seat Alex) tries to use Maya's personal recovery link -> 409 ACCOUNT_ALREADY_BOUND
+      const userABlocked = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { inviteToken: RESERVED_MAYA_TOKEN, memberId: SEAT_MAYA_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(userABlocked.status).toBe(409);
+      expect((await userABlocked.json()).error).toBe("ACCOUNT_ALREADY_BOUND");
+      expect(db.invites.find((i) => i.id === "inv-reserved-maya")?.usedCount).toBe(0);
+      expect(db.members.find((m) => m.id === SEAT_MAYA_ID)?.claimedByUserId).toBeNull();
+
+      // User B (owns NO seat on this board) uses Alex's personal recovery link -> 200, cleanly transfers ownership A -> B
+      const rebindToB = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_B_SESSION_TOKEN },
+          body: { inviteToken: RESERVED_RECOVERY_TOKEN, memberId: SEAT_ALEX_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(rebindToB.status).toBe(200);
+      expect(db.invites.find((i) => i.id === "inv-reserved-alex")?.usedCount).toBe(1);
+      expect(db.members.find((m) => m.id === SEAT_ALEX_ID)?.claimedByUserId).toBe(USER_B_ID);
+
+      // Now that User A no longer owns Alex, User A can claim Maya cleanly
+      const userAClaimsMaya = await joinPost(
+        reqWith("https://jankies.test/api/b/verified-pod/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { inviteToken: RESERVED_MAYA_TOKEN, memberId: SEAT_MAYA_ID },
+        }),
+        { params: Promise.resolve({ slug: "verified-pod" }) }
+      );
+      expect(userAClaimsMaya.status).toBe(200);
+      expect(db.members.find((m) => m.id === SEAT_MAYA_ID)?.claimedByUserId).toBe(USER_A_ID);
+    });
+
+    it("keeps unverified board (requireVerifiedPlayers: false) open-claim completely unrestricted", async () => {
+      db.members.push({
+        id: OPEN_SEAT_DAVE_ID,
+        boardId: OPEN_BOARD_ID,
+        name: "Dave",
+        color: "#ff65a5",
+        claimedByUserId: null,
+        retiredAt: null,
+        createdAt: new Date("2026-12-02T00:00:00.000Z"),
+      });
+
+      const claim1 = await joinPost(
+        reqWith("https://jankies.test/api/b/2026-jankies/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { memberId: OPEN_SEAT_PERCY_ID },
+        }),
+        { params: Promise.resolve({ slug: "2026-jankies" }) }
+      );
+      expect(claim1.status).toBe(200);
+
+      const claim2 = await joinPost(
+        reqWith("https://jankies.test/api/b/2026-jankies/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { memberId: OPEN_SEAT_DAVE_ID },
+        }),
+        { params: Promise.resolve({ slug: "2026-jankies" }) }
+      );
+      expect(claim2.status).toBe(200);
+
+      const createNew = await joinPost(
+        reqWith("https://jankies.test/api/b/2026-jankies/join", "POST", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+          body: { name: "Nissa" },
+        }),
+        { params: Promise.resolve({ slug: "2026-jankies" }) }
+      );
+      expect(createNew.status).toBe(200);
+      expect(db.members.find((m) => m.name === "Nissa")?.claimedByUserId).toBeNull();
+    });
+
+    it("exposes safe boundMemberId and isVerifiedOwnedByViewer in GET /api/bootstrap without leaking user IDs or emails", async () => {
+      db.members.find((m) => m.id === SEAT_ALEX_ID)!.claimedByUserId = USER_A_ID;
+      db.members.find((m) => m.id === SEAT_MAYA_ID)!.claimedByUserId = USER_B_ID;
+      db.members.push({
+        id: SEAT_KELLY_ID,
+        boardId: VERIFIED_BOARD_ID,
+        name: "Kelly",
+        color: "#c3fb56",
+        claimedByUserId: null,
+        retiredAt: null,
+        createdAt: new Date("2026-12-03T00:00:00.000Z"),
+      });
+
+      // Signed in as User A with NO PlayerSession cookie (signed out of seat)
+      const authedBoot = await bootstrapGet(
+        reqWith("https://jankies.test/api/bootstrap?board=verified-pod", "GET", {
+          cookies: { [HOST_COOKIE_NAME]: USER_A_SESSION_TOKEN },
+        })
+      );
+      expect(authedBoot.status).toBe(200);
+      const authedJson = await authedBoot.json();
+      expect(authedJson.viewerMemberId).toBeNull();
+      expect(authedJson.boundMemberId).toBe(SEAT_ALEX_ID);
+
+      const alexRow = authedJson.members.find((m: { id: string }) => m.id === SEAT_ALEX_ID);
+      const mayaRow = authedJson.members.find((m: { id: string }) => m.id === SEAT_MAYA_ID);
+      const kellyRow = authedJson.members.find((m: { id: string }) => m.id === SEAT_KELLY_ID);
+      expect(alexRow.isVerifiedOwnedByViewer).toBe(true);
+      expect(mayaRow.isVerifiedOwnedByViewer).toBe(false);
+      expect(kellyRow.isVerifiedOwnedByViewer).toBe(false);
+
+      // Must NOT leak raw user IDs, emails, or claimedByUserId in public bootstrap payload
+      const rawJson = JSON.stringify(authedJson);
+      expect(rawJson).not.toContain("claimedByUserId");
+      expect(rawJson).not.toContain(USER_A_ID);
+      expect(rawJson).not.toContain(USER_B_ID);
+      expect(rawJson).not.toContain("alex@pod.gg");
+      expect(rawJson).not.toContain("maya@pod.gg");
+
+      // Unauthenticated viewer gets boundMemberId = null and isVerifiedOwnedByViewer = false for all seats
+      const anonBoot = await bootstrapGet(
+        reqWith("https://jankies.test/api/bootstrap?board=verified-pod", "GET")
+      );
+      expect(anonBoot.status).toBe(200);
+      const anonJson = await anonBoot.json();
+      expect(anonJson.boundMemberId).toBeNull();
+      expect(
+        anonJson.members.every(
+          (m: { isVerifiedOwnedByViewer?: boolean }) => m.isVerifiedOwnedByViewer === false
+        )
+      ).toBe(true);
+    });
   });
 });
