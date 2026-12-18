@@ -236,7 +236,6 @@ export function GalaProvider({
     if (actorId || !legacyMemberId || !bootstrap) return null;
     if (bootstrap.board && bootstrap.board.joinMode !== "open_claim") return null;
     if (bootstrap.writeAccess && !bootstrap.writeAccess.canWrite) return null;
-    if (claimedMemberIds.includes(legacyMemberId)) return null;
     return bootstrap.members.find((m) => m.id === legacyMemberId) ?? null;
   }, [actorId, legacyMemberId, bootstrap, claimedMemberIds]);
 
@@ -609,6 +608,7 @@ export function GalaProvider({
         members={bootstrap?.members ?? []}
         currentActorId={actorId}
         claimedMemberIds={claimedMemberIds}
+        freeClaim={bootstrap?.board?.joinMode === "open_claim"}
         canWrite={canWrite}
         title={pickerPrompt?.title}
         subtitle={pickerPrompt?.subtitle}

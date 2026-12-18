@@ -95,15 +95,23 @@ export async function POST(
     }
 
     const alreadyClaimed = await isMemberClaimed(ctx.board.id, member.id, undefined, now);
-    if (alreadyClaimed && !isHostOrAdmin) {
-      return NextResponse.json(
-        {
-          error: "MEMBER_ALREADY_CLAIMED",
-          message:
-            "This player seat has already been claimed on another device. Ask your host for a personal recovery invite link.",
-        },
-        { status: 409 }
-      );
+    if (alreadyClaimed) {
+      if (ctx.board.joinMode === "open_claim") {
+        // Free seat reclaim on open-claim boards: revoke older device sessions for this seat.
+        await prisma.playerSession.updateMany({
+          where: { boardId: ctx.board.id, memberId: member.id, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      } else if (!isHostOrAdmin) {
+        return NextResponse.json(
+          {
+            error: "MEMBER_ALREADY_CLAIMED",
+            message:
+              "This player seat has already been claimed on another device. Ask your host for a personal recovery invite link.",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const session = await createPlayerSession({

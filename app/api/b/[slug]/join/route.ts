@@ -310,19 +310,31 @@ export async function POST(
             data: { revokedAt: now },
           });
         } else if (existingSessionMemberId !== existingMember.id) {
-          const claimed = await isMemberClaimed(
-            ctx.board.id,
-            existingMember.id,
-            tx,
-            now
-          );
-          if (claimed) {
-            return {
-              error: "MEMBER_ALREADY_CLAIMED",
-              message:
-                "That player seat is already claimed on another device. Ask your host for a personal recovery link.",
-              status: 409 as const,
-            };
+          if (ctx.board.joinMode === "open_claim") {
+            // Open-claim friend pods allow free seat switching/recovery from a new device.
+            await tx.playerSession.updateMany({
+              where: {
+                boardId: ctx.board.id,
+                memberId: existingMember.id,
+                revokedAt: null,
+              },
+              data: { revokedAt: now },
+            });
+          } else {
+            const claimed = await isMemberClaimed(
+              ctx.board.id,
+              existingMember.id,
+              tx,
+              now
+            );
+            if (claimed) {
+              return {
+                error: "MEMBER_ALREADY_CLAIMED",
+                message:
+                  "That player seat is already claimed on another device. Ask your host for a personal recovery link.",
+                status: 409 as const,
+              };
+            }
           }
         }
 

@@ -9,6 +9,7 @@ export function ProfilePickerModal({
   members,
   currentActorId,
   claimedMemberIds = [],
+  freeClaim = false,
   canWrite = true,
   title,
   subtitle,
@@ -21,6 +22,7 @@ export function ProfilePickerModal({
   members: MemberDTO[];
   currentActorId: string | null;
   claimedMemberIds?: string[];
+  freeClaim?: boolean;
   canWrite?: boolean;
   title?: string;
   subtitle?: string;
@@ -211,7 +213,7 @@ export function ProfilePickerModal({
               <div className="picker-chips" role="group" aria-label="Playgroup players">
                 {members.map((m) => {
                   const active = m.id === currentActorId;
-                  const claimedElsewhere = !active && claimedSet.has(m.id);
+                  const claimedElsewhere = !freeClaim && !active && claimedSet.has(m.id);
                   const busy = claimingId === m.id;
                   return (
                     <button
