@@ -4487,6 +4487,294 @@ button:disabled {
 }
 
 /* =========================================================
+   SUPER ADMIN CONSOLE (/super)
+   ========================================================= */
+.bb-super-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.bb-super-stat-card {
+  padding: 14px 16px;
+  background-color: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  border-top: 3px solid var(--bb-cyan);
+  border-radius: var(--bb-r-sm);
+  min-width: 0;
+}
+
+.bb-super-stat-value {
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  line-height: 1.05;
+  color: var(--bb-ink);
+  margin: 4px 0 4px;
+}
+
+.bb-super-stat-sub {
+  font-size: 0.74rem;
+  color: var(--bb-ink-muted);
+  line-height: 1.35;
+}
+
+.bb-super-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 2px solid var(--bb-border);
+  padding-bottom: 10px;
+}
+
+.bb-super-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb-super-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  background-color: var(--bb-surface-alt);
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-xs);
+  color: var(--bb-ink-soft);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  transition: border-color 120ms ease, color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+
+.bb-super-tab:hover {
+  border-color: var(--bb-cyan);
+  color: var(--bb-ink);
+}
+
+.bb-super-tab[data-active="true"] {
+  background-color: var(--bb-cyan);
+  color: var(--bb-ink-dark);
+  border-color: var(--bb-ink-dark);
+  box-shadow: 4px 4px 0 var(--bb-pink);
+}
+
+.bb-super-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.bb-super-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bb-super-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  background-color: var(--bb-surface-deep);
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-xs);
+  color: var(--bb-ink-soft);
+  font-size: 0.75rem;
+  font-weight: 700;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.bb-super-filter-pill:hover {
+  border-color: var(--bb-cyan);
+  color: var(--bb-ink);
+}
+
+.bb-super-filter-pill[data-active="true"] {
+  background-color: var(--bb-lime);
+  border-color: var(--bb-ink-dark);
+  color: var(--bb-ink-dark);
+}
+
+.bb-super-board-card {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bb-super-board-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bb-super-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 2px;
+  background-color: var(--bb-surface-deep);
+  border: 1px solid var(--bb-border);
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bb-super-inline-confirm {
+  padding: 12px 14px;
+  border-radius: var(--bb-r-xs);
+  background-color: var(--bb-surface-deep);
+  border: 1px solid var(--bb-cyan);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bb-super-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background-color: rgba(10, 17, 32, 0.88);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+
+.bb-super-drawer {
+  position: relative;
+  width: min(760px, 100vw);
+  height: 100dvh;
+  overflow-y: auto;
+  background-color: var(--bb-surface);
+  border-left: 3px solid var(--bb-cyan);
+  box-shadow: -6px 0 0 var(--bb-pink);
+  display: flex;
+  flex-direction: column;
+}
+
+.bb-super-drawer-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 16px 20px;
+  background-color: #10192e;
+  border-bottom: 1px solid var(--bb-border);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bb-super-drawer-body {
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bb-super-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bb-super-mini-cell {
+  padding: 9px 11px;
+  background-color: var(--bb-surface-deep);
+  border: 1px solid var(--bb-border-subtle);
+  border-radius: var(--bb-r-xs);
+}
+
+.bb-super-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--bb-border-subtle);
+  border-radius: var(--bb-r-xs);
+  background-color: var(--bb-surface-deep);
+}
+
+.bb-super-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.bb-super-table th {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--bb-border);
+  color: var(--bb-cyan);
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bb-super-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--bb-border-subtle);
+  color: var(--bb-ink-soft);
+  vertical-align: middle;
+}
+
+.bb-super-table tr:last-child td {
+  border-bottom: none;
+}
+
+.bb-super-wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 900px) {
+  .bb-super-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .bb-super-mini-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bb-super-stats-grid {
+    gap: 8px;
+  }
+  .bb-super-stat-card {
+    padding: 11px 12px;
+  }
+  .bb-super-board-card {
+    padding: 13px 13px;
+  }
+  .bb-super-drawer {
+    border-left: none;
+    box-shadow: none;
+  }
+  .bb-super-drawer-header {
+    padding: 14px 14px;
+  }
+  .bb-super-drawer-body {
+    padding: 14px 14px 24px;
+  }
+  .bb-super-actor-desktop {
+    display: none;
+  }
+}
+
+/* =========================================================
    REDUCED MOTION CONTRACT
    ========================================================= */
 @media (prefers-reduced-motion: reduce) {

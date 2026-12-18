@@ -10,7 +10,11 @@ import { BoardStatusBanner } from "./BoardStatusBanner";
 export function RootShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
-  if (pathname.startsWith("/b/") || pathname.startsWith("/host")) {
+  if (
+    pathname.startsWith("/b/") ||
+    pathname.startsWith("/host") ||
+    pathname.startsWith("/super")
+  ) {
     return <>{children}</>;
   }
 

@@ -74,6 +74,7 @@ export function HostDashboardClient() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<HostUser | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [boards, setBoards] = useState<HostBoardItem[]>([]);
   const [oauthProviders, setOauthProviders] = useState<{
     google: boolean;
@@ -104,6 +105,7 @@ export function HostDashboardClient() {
       const meRes = await fetch("/api/host/auth/me", { cache: "no-store" });
       if (!meRes.ok) {
         setUser(null);
+        setIsSuperAdmin(false);
         setBoards([]);
         return;
       }
@@ -119,6 +121,7 @@ export function HostDashboardClient() {
       }
       if (!meJson.user) {
         setUser(null);
+        setIsSuperAdmin(false);
         setBoards([]);
         return;
       }
@@ -126,15 +129,18 @@ export function HostDashboardClient() {
       const res = await fetch("/api/host/boards", { cache: "no-store" });
       if (res.status === 401) {
         setUser(null);
+        setIsSuperAdmin(false);
         setBoards([]);
         return;
       }
       if (!res.ok) return;
       const json = (await res.json()) as {
+        isSuperAdmin?: boolean;
         user: HostUser;
         boards: HostBoardItem[];
       };
       setUser(json.user);
+      setIsSuperAdmin(Boolean(json.isSuperAdmin));
       setBoards(json.boards ?? []);
     } finally {
       setLoading(false);
@@ -207,6 +213,7 @@ export function HostDashboardClient() {
   const handleLogout = async () => {
     await fetch("/api/host/auth/logout", { method: "POST" });
     setUser(null);
+    setIsSuperAdmin(false);
     setBoards([]);
   };
 
@@ -482,6 +489,15 @@ export function HostDashboardClient() {
                 </div>
               </div>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                {isSuperAdmin && (
+                  <Link
+                    href="/super"
+                    className="bb-btn-cyan"
+                    data-testid="host-super-admin-link"
+                  >
+                    Super Admin →
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => {

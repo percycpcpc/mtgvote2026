@@ -9,6 +9,7 @@ import { getBoardWriteAccess } from "@/lib/board-context";
 import { getHostSession } from "@/lib/host-auth";
 import { prisma } from "@/lib/prisma";
 import { pickNextPaletteColor } from "@/lib/scoring";
+import { isSuperAdminEmail } from "@/lib/super-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
     const now = new Date();
     return NextResponse.json(
       {
+        isSuperAdmin: isSuperAdminEmail(session.user.email),
         user: {
           id: session.user.id,
           email: session.user.email,
