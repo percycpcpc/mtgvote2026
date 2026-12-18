@@ -10,6 +10,7 @@ import {
   filledCount,
   formatDeckDisplayName,
   getEntryRank,
+  getNextAward,
   getRankedIds,
   moveBallotSlot,
   removeBallotSlot,
@@ -27,6 +28,7 @@ import type {
 import { useGala } from "./GalaContext";
 import { fireBallotConfetti } from "./SnowTinselCanvas";
 import { AwardBanner, MobileAwardStickyBar } from "./voting/AwardBanner";
+import { NextAwardCard } from "./voting/NextAwardCard";
 import { NomineeCard } from "./voting/NomineeCard";
 import { PaperBallot } from "./voting/PaperBallot";
 import { RevealedStandingsPanel } from "./voting/RevealedStandingsPanel";
@@ -855,6 +857,42 @@ export function AwardStageClient({
   const totalAwards = data?.totalAwards ?? bootstrap?.awards.length ?? 11;
   const votedCount = bootstrap?.viewerVotedAwardIds.length ?? 0;
 
+  const nextAwardInfo = useMemo(
+    () =>
+      bootstrap?.awards && bootstrap.awards.length > 0
+        ? getNextAward(bootstrap.awards, awardId)
+        : null,
+    [bootstrap?.awards, awardId]
+  );
+
+  const isLastAward = useMemo(() => {
+    if (bootstrap?.awards && bootstrap.awards.length > 0) {
+      const ordered = [...bootstrap.awards].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      );
+      const idx = ordered.findIndex((a) => a.id === awardId);
+      if (idx >= 0) {
+        return idx === ordered.length - 1;
+      }
+    }
+    if (data && data.totalAwards > 0) {
+      return data.awardIndex >= data.totalAwards;
+    }
+    return false;
+  }, [bootstrap?.awards, awardId, data]);
+
+  const resolvedNextAward = nextAwardInfo?.award ?? null;
+  const resolvedNextAwardIndex =
+    nextAwardInfo?.index ??
+    (!isLastAward && data && data.awardIndex > 0 && data.awardIndex < totalAwards
+      ? data.awardIndex + 1
+      : null);
+  const resolvedNextAwardHref = nextAwardInfo
+    ? routes.award(nextAwardInfo.award.id)
+    : !isLastAward && data?.nextAwardId && data.awardIndex < totalAwards
+      ? routes.award(data.nextAwardId)
+      : null;
+
   return (
     <div className="vote-stage-page">
       {/* Mobile-only compact 52px sticky bar */}
@@ -872,8 +910,6 @@ export function AwardStageClient({
         award={data?.award ?? null}
         awardIndex={data?.awardIndex ?? 0}
         totalAwards={totalAwards}
-        prevAwardHref={data?.prevAwardId ? routes.award(data.prevAwardId) : null}
-        nextAwardHref={data?.nextAwardId ? routes.award(data.nextAwardId) : null}
         revealedCount={standings.length}
         standingsOpen={standingsOpen}
         canWrite={effectiveCanWrite}
@@ -1053,46 +1089,59 @@ export function AwardStageClient({
               </div>
             </div>
 
-            {/* RIGHT (Desktop sticky) / BOTTOM SHEET (Mobile): Paper Ballot */}
-            <PaperBallot
-              draft={draft}
-              entries={allEntries}
-              entryById={entryById}
-              actor={actor}
-              effectiveSaltedIds={effectiveSaltedIds}
-              queuedSaltIds={queuedSaltAdds}
-              hadSavedBallot={hadSavedBallot}
-              isLockedSavedView={isLockedSavedView}
-              readOnly={isReadOnly}
-              readOnlyReason={effectiveReadOnlyReason}
-              isEditingSealed={isEditingSealed}
-              isDirty={isDirty}
-              savingBallot={savingBallot}
-              withdrawingBallot={withdrawingBallot}
-              saltBusy={anySaltBusy}
-              ballotFeedback={ballotFeedback}
-              ballotError={ballotError}
-              unsealConfirmOpen={unsealConfirmOpen}
-              includeUpvotesOnWithdraw={includeUpvotesOnWithdraw}
-              mobileExpanded={mobileBallotOpen}
-              onSetMobileExpanded={setMobileBallotOpen}
-              onMoveSlot={handleMoveSlot}
-              onRemoveSlot={handleRemoveSlot}
-              onSwapSlots={handleSwapSlots}
-              onSelectSaltDropdown={(id) =>
-                void handleSaltChange(id, "dropdown")
-              }
-              onRemoveSaltChip={(id) => void handleSaltChange(id, "toggle")}
-              onPrimaryAction={(e) => void handleSaveBallot(e)}
-              onCancelEdit={handleCancelEdit}
-              onToggleUnsealConfirm={handleToggleUnsealConfirm}
-              onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
-              onEnterEditSealed={handleEnterEditSealed}
-              onWithdrawBallot={() => void handleWithdrawBallot()}
-              onCloseUnseal={() => setUnsealConfirmOpen(false)}
-              onOpenProfilePicker={() => openProfilePicker()}
-              containerRef={ballotContainerRef}
-            />
+            {/* RIGHT (Desktop sticky) / BOTTOM FLOW + SHEET (Mobile): Paper Ballot + Next Award CTA */}
+            <div className="vote-ballot-col">
+              <PaperBallot
+                draft={draft}
+                entries={allEntries}
+                entryById={entryById}
+                actor={actor}
+                effectiveSaltedIds={effectiveSaltedIds}
+                queuedSaltIds={queuedSaltAdds}
+                hadSavedBallot={hadSavedBallot}
+                isLockedSavedView={isLockedSavedView}
+                readOnly={isReadOnly}
+                readOnlyReason={effectiveReadOnlyReason}
+                isEditingSealed={isEditingSealed}
+                isDirty={isDirty}
+                savingBallot={savingBallot}
+                withdrawingBallot={withdrawingBallot}
+                saltBusy={anySaltBusy}
+                ballotFeedback={ballotFeedback}
+                ballotError={ballotError}
+                unsealConfirmOpen={unsealConfirmOpen}
+                includeUpvotesOnWithdraw={includeUpvotesOnWithdraw}
+                mobileExpanded={mobileBallotOpen}
+                onSetMobileExpanded={setMobileBallotOpen}
+                onMoveSlot={handleMoveSlot}
+                onRemoveSlot={handleRemoveSlot}
+                onSwapSlots={handleSwapSlots}
+                onSelectSaltDropdown={(id) =>
+                  void handleSaltChange(id, "dropdown")
+                }
+                onRemoveSaltChip={(id) => void handleSaltChange(id, "toggle")}
+                onPrimaryAction={(e) => void handleSaveBallot(e)}
+                onCancelEdit={handleCancelEdit}
+                onToggleUnsealConfirm={handleToggleUnsealConfirm}
+                onToggleIncludeUpvotes={setIncludeUpvotesOnWithdraw}
+                onEnterEditSealed={handleEnterEditSealed}
+                onWithdrawBallot={() => void handleWithdrawBallot()}
+                onCloseUnseal={() => setUnsealConfirmOpen(false)}
+                onOpenProfilePicker={() => openProfilePicker()}
+                containerRef={ballotContainerRef}
+              />
+
+              <NextAwardCard
+                nextAward={resolvedNextAward}
+                nextAwardIndex={resolvedNextAwardIndex}
+                nextAwardHref={resolvedNextAwardHref}
+                totalAwards={totalAwards}
+                votedCount={votedCount}
+                isLastAward={isLastAward}
+                lobbyHref={routes.lobby}
+                loading={!bootstrap && loading}
+              />
+            </div>
           </div>
         )}
       </div>

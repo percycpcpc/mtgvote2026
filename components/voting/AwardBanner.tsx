@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import { getAwardHeroImage } from "@/lib/award-art";
 import { formatShortAwardIdentifier } from "@/lib/voting-helpers";
 import type { AwardDTO, MemberDTO } from "@/lib/types";
@@ -11,8 +10,6 @@ interface AwardBannerProps {
   award: AwardDTO | null;
   awardIndex: number;
   totalAwards: number;
-  prevAwardHref: string | null;
-  nextAwardHref: string | null;
   revealedCount: number;
   standingsOpen: boolean;
   canWrite?: boolean;
@@ -24,8 +21,6 @@ export function AwardBanner({
   award,
   awardIndex,
   totalAwards,
-  prevAwardHref,
-  nextAwardHref,
   revealedCount,
   standingsOpen,
   canWrite = true,
@@ -74,27 +69,6 @@ export function AwardBanner({
             <span className="vote-banner-round tabular-nums">
               AWARD {formattedIndex} / {formattedTotal}
             </span>
-
-            <nav className="vote-banner-pager" aria-label="Switch award category">
-              {prevAwardHref && (
-                <Link
-                  href={prevAwardHref}
-                  className="vote-pager-link"
-                  aria-label="Previous award"
-                >
-                  ← Prev
-                </Link>
-              )}
-              {nextAwardHref && (
-                <Link
-                  href={nextAwardHref}
-                  className="vote-pager-link"
-                  aria-label="Next award"
-                >
-                  Next →
-                </Link>
-              )}
-            </nav>
           </div>
 
           <h1 className="vote-banner-title">

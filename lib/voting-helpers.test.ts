@@ -5,6 +5,7 @@ import {
   compactBallotRanks,
   filledCount,
   formatShortAwardIdentifier,
+  getNextAward,
   hasDistinctCommander,
   moveBallotSlot,
   removeBallotSlot,
@@ -163,5 +164,63 @@ describe("display formatting helpers", () => {
     expect(formatShortAwardIdentifier(11, "The Longest Turn Deck")).toBe(
       "11 / Longest Turn"
     );
+  });
+});
+
+describe("getNextAward", () => {
+  const sampleAwards = [
+    { id: "a1", title: "The Saltmine Deck", sortOrder: 1 },
+    { id: "a2", title: 'The "Wait, That\'s Legal?" Deck', sortOrder: 2 },
+    { id: "a3", title: 'The "Oops, All Removal" Deck', sortOrder: 3 },
+    { id: "a4", title: 'The "I Swear It\'s Bracket 2" Deck', sortOrder: 4 },
+    { id: "a5", title: 'The "21 Damage From Nowhere" Deck', sortOrder: 5 },
+  ];
+
+  it("returns the second award when currently on the first award", () => {
+    const result = getNextAward(sampleAwards, "a1");
+    expect(result).toEqual({
+      award: sampleAwards[1],
+      index: 2,
+      total: 5,
+    });
+  });
+
+  it("returns the following award for a middle award", () => {
+    const result = getNextAward(sampleAwards, "a3");
+    expect(result).toEqual({
+      award: sampleAwards[3],
+      index: 4,
+      total: 5,
+    });
+  });
+
+  it("returns null on the last award instead of wrapping to the first", () => {
+    expect(getNextAward(sampleAwards, "a5")).toBeNull();
+  });
+
+  it("returns null for an unknown award ID or empty award list", () => {
+    expect(getNextAward(sampleAwards, "missing-id")).toBeNull();
+    expect(getNextAward(sampleAwards, "")).toBeNull();
+    expect(getNextAward([], "a1")).toBeNull();
+  });
+
+  it("sorts unsorted input by sortOrder ascending without mutating the input array", () => {
+    const unsorted = [
+      sampleAwards[4],
+      sampleAwards[1],
+      sampleAwards[3],
+      sampleAwards[0],
+      sampleAwards[2],
+    ];
+    const snapshot = [...unsorted];
+
+    const fromFourth = getNextAward(unsorted, "a4");
+    expect(fromFourth).toEqual({
+      award: sampleAwards[4],
+      index: 5,
+      total: 5,
+    });
+    expect(getNextAward(unsorted, "a5")).toBeNull();
+    expect(unsorted).toEqual(snapshot);
   });
 });

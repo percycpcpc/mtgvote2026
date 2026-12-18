@@ -1,4 +1,4 @@
-import type { BallotRanks } from "./types";
+import type { AwardDTO, BallotRanks } from "./types";
 
 export const EMPTY_BALLOT: BallotRanks = { "1": null, "2": null, "3": null };
 
@@ -295,4 +295,36 @@ export function formatShortAwardIdentifier(awardIndex: number, title: string): s
   }
 
   return `${num} / ${clean}`;
+}
+
+export interface NextAwardInfo<
+  T extends Pick<AwardDTO, "id" | "sortOrder"> = AwardDTO,
+> {
+  award: T;
+  /** 1-based position of the next award when sorted by sortOrder ascending. */
+  index: number;
+  total: number;
+}
+
+/**
+ * Returns the next award after `currentAwardId` when awards are ordered by
+ * `sortOrder` ascending, along with its 1-based position and total count.
+ * Returns `null` on the last award, an unknown award ID, or an empty list
+ * (intentionally never wraps back to Award 01).
+ */
+export function getNextAward<T extends Pick<AwardDTO, "id" | "sortOrder">>(
+  awards: readonly T[],
+  currentAwardId: string
+): NextAwardInfo<T> | null {
+  if (!awards.length || !currentAwardId) return null;
+  const ordered = [...awards].sort((a, b) => a.sortOrder - b.sortOrder);
+  const currentIndex = ordered.findIndex((award) => award.id === currentAwardId);
+  if (currentIndex < 0 || currentIndex >= ordered.length - 1) {
+    return null;
+  }
+  return {
+    award: ordered[currentIndex + 1],
+    index: currentIndex + 2,
+    total: ordered.length,
+  };
 }
