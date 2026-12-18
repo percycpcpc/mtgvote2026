@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getDefaultScope } from "@/lib/board-context";
 import { prisma } from "@/lib/prisma";
 import { serializeVoteEvent } from "@/lib/serializers";
 
@@ -11,7 +12,9 @@ export async function GET(request: NextRequest) {
       ? Math.min(Math.max(Math.trunc(rawLimit), 1), 100)
       : 20;
 
+    const scope = await getDefaultScope();
     const events = await prisma.voteEvent.findMany({
+      where: scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : undefined,
       orderBy: { createdAt: "desc" },
       take: limit,
     });

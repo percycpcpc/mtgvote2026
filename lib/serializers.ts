@@ -1,7 +1,52 @@
-import type { Award, Entry, Member, VoteEvent } from "@prisma/client";
+import type {
+  Award,
+  Entry,
+  Member,
+  SeasonMember,
+  VoteEvent,
+} from "@prisma/client";
+import type { BoardSeasonScope } from "./board-context";
 import type { AwardDTO, EntryDTO, MemberDTO, VoteEventDTO } from "./types";
 
-export function serializeMember(m: Member): MemberDTO {
+export type { BoardSeasonScope };
+
+export type SerializableMember = Pick<Member, "id" | "name" | "color" | "createdAt"> & {
+  boardId?: string | null;
+};
+
+export type SerializableSeasonMember = Pick<
+  SeasonMember,
+  "memberId" | "displayName" | "color" | "createdAt"
+>;
+
+export type SerializableAward = Pick<
+  Award,
+  "id" | "title" | "citation" | "sortOrder" | "createdAt"
+> & {
+  boardId?: string | null;
+  seasonId?: string | null;
+  templateKey?: string | null;
+  artKey?: number | null;
+};
+
+export type SerializableEntry = Omit<Entry, "boardId" | "seasonId"> & {
+  boardId?: string | null;
+  seasonId?: string | null;
+  owner: SerializableMember;
+  submittedBy: SerializableMember;
+  _count?: { comments: number };
+};
+
+export type SerializableVoteEvent = Omit<
+  VoteEvent,
+  "boardId" | "seasonId" | "awardId"
+> & {
+  boardId?: string | null;
+  seasonId?: string | null;
+  awardId?: string | null;
+};
+
+export function serializeMember(m: SerializableMember): MemberDTO {
   return {
     id: m.id,
     name: m.name,
@@ -10,7 +55,16 @@ export function serializeMember(m: Member): MemberDTO {
   };
 }
 
-export function serializeAward(a: Award): AwardDTO {
+export function serializeSeasonMember(sm: SerializableSeasonMember): MemberDTO {
+  return {
+    id: sm.memberId,
+    name: sm.displayName,
+    color: sm.color,
+    createdAt: sm.createdAt.toISOString(),
+  };
+}
+
+export function serializeAward(a: SerializableAward): AwardDTO {
   return {
     id: a.id,
     title: a.title,
@@ -30,13 +84,27 @@ export const ENTRY_INCLUDE = {
   },
 } as const;
 
-export function serializeEntry(
-  e: Entry & {
-    owner: Member;
-    submittedBy: Member;
-    _count?: { comments: number };
+export function getEntryInclude(scope?: BoardSeasonScope) {
+  if (!scope) {
+    return ENTRY_INCLUDE;
   }
-): EntryDTO {
+  return {
+    owner: true,
+    submittedBy: true,
+    _count: {
+      select: {
+        comments: {
+          where: {
+            boardId: scope.boardId,
+            seasonId: scope.seasonId,
+          },
+        },
+      },
+    },
+  } as const;
+}
+
+export function serializeEntry(e: SerializableEntry): EntryDTO {
   const imageUrl = (e.imageUrl || e.displayImageUrl || e.artCropUrl || "").trim();
   const artCropUrl = (e.artCropUrl || imageUrl).trim();
   // Dual-read: prefer WebP/high-res `displayImageUrl`; gracefully fall back to `imageUrl` on legacy rows
@@ -64,7 +132,7 @@ export function serializeEntry(
   };
 }
 
-export function serializeVoteEvent(ev: VoteEvent): VoteEventDTO {
+export function serializeVoteEvent(ev: SerializableVoteEvent): VoteEventDTO {
   return {
     id: ev.id,
     memberId: ev.memberId,
@@ -75,5 +143,23 @@ export function serializeVoteEvent(ev: VoteEvent): VoteEventDTO {
     commanderName: "",
     action: ev.action,
     createdAt: ev.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Returns scope-aware include definitions and DTO serializers.
+ * Preserves exact existing API response shapes while keeping board/season scoping centralized.
+ */
+export function createScopedSerializers(scope?: BoardSeasonScope) {
+  return {
+    scope: scope ?? null,
+    entryInclude: getEntryInclude(scope),
+    serializeMember: (m: SerializableMember): MemberDTO => serializeMember(m),
+    serializeSeasonMember: (sm: SerializableSeasonMember): MemberDTO =>
+      serializeSeasonMember(sm),
+    serializeAward: (a: SerializableAward): AwardDTO => serializeAward(a),
+    serializeEntry: (e: SerializableEntry): EntryDTO => serializeEntry(e),
+    serializeVoteEvent: (ev: SerializableVoteEvent): VoteEventDTO =>
+      serializeVoteEvent(ev),
   };
 }

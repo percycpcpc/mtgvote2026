@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getDefaultScope } from "@/lib/board-context";
 import { prisma } from "@/lib/prisma";
 import { resolveCommanderByName } from "@/lib/scryfall";
-import { ENTRY_INCLUDE, serializeEntry } from "@/lib/serializers";
+import { getEntryInclude, serializeEntry } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +31,10 @@ const createEntrySchema = z.object({
 
 export async function GET() {
   try {
+    const scope = await getDefaultScope();
     const entries = await prisma.entry.findMany({
-      include: ENTRY_INCLUDE,
+      where: scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : undefined,
+      include: getEntryInclude(scope ?? undefined),
       orderBy: { createdAt: "asc" },
     });
     return NextResponse.json({ entries: entries.map(serializeEntry) });
@@ -82,8 +85,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const scope = await getDefaultScope();
+    const boardId = scope?.boardId ?? owner.boardId ?? null;
+    const seasonId = scope?.seasonId ?? null;
+
     const created = await prisma.entry.create({
       data: {
+        ...(boardId ? { boardId } : {}),
+        ...(seasonId ? { seasonId } : {}),
         scryfallId: resolved.scryfallId,
         commanderName: resolved.commanderName,
         imageUrl: resolved.imageUrl,
@@ -98,7 +107,7 @@ export async function POST(request: NextRequest) {
         submittedById: actor.id,
         isDemo: false,
       },
-      include: ENTRY_INCLUDE,
+      include: getEntryInclude(scope ?? undefined),
     });
 
     return NextResponse.json({ entry: serializeEntry(created) }, { status: 201 });

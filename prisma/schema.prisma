@@ -7,31 +7,289 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id             String         @id @default(uuid())
+  email          String         @unique
+  name           String?
+  imageUrl       String?
+  googleSubject  String?        @unique
+  discordSubject String?        @unique
+  trialUsedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  sessions       UserSession[]
+  ownedBoards    Board[]
+  createdInvites Invite[]
+  closedSeasons  SeasonResult[]
+}
+
+model UserSession {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model LoginToken {
+  id         String    @id @default(uuid())
+  email      String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+  @@index([expiresAt])
+}
+
+model Board {
+  id          String    @id @default(uuid())
+  slug        String    @unique
+  name        String
+  ownerUserId String
+  visibility  String    @default("unlisted")
+  joinMode    String    @default("open_claim")
+  isDefault   Boolean   @default(false)
+  disabledAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  owner          User            @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  billing        BoardBilling?
+  seasons        Season[]
+  members        Member[]
+  seasonMembers  SeasonMember[]
+  invites        Invite[]
+  playerSessions PlayerSession[]
+  awards         Award[]
+  entries        Entry[]
+  ballots        Ballot[]
+  upvotes        Upvote[]
+  deckComments   DeckComment[]
+  voteEvents     VoteEvent[]
+  seasonResults  SeasonResult[]
+  awardWinners   AwardWinner[]
+  stripeEvents   StripeEvent[]
+
+  @@index([ownerUserId])
+  @@index([isDefault])
+}
+
+model BoardBilling {
+  boardId              String    @id
+  source               String
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  priceId              String?
+  rawStatus            String?
+  effectiveStatus      String    @default("active")
+  trialEndsAt          DateTime?
+  paidThrough          DateTime?
+  cancelAtPeriodEnd    Boolean   @default(false)
+  firstFailedAt        DateTime?
+  graceEndsAt          DateTime?
+  lastSyncedAt         DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+}
+
+model Season {
+  id           String    @id @default(uuid())
+  boardId      String
+  number       Int
+  title        String
+  status       String    @default("DRAFT")
+  openedAt     DateTime?
+  closedAt     DateTime?
+  rulesVersion Int       @default(1)
+  revision     Int       @default(1)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  board         Board          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  seasonMembers SeasonMember[]
+  awards        Award[]
+  entries       Entry[]
+  ballots       Ballot[]
+  upvotes       Upvote[]
+  deckComments  DeckComment[]
+  voteEvents    VoteEvent[]
+  results       SeasonResult[]
+  awardWinners  AwardWinner[]
+
+  @@unique([boardId, number])
+  @@index([boardId, status])
+}
+
+model SeasonMember {
+  boardId     String
+  seasonId    String
+  memberId    String
+  displayName String
+  color       String
+  status      String   @default("active")
+  createdAt   DateTime @default(now())
+
+  board  Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict)
+
+  @@id([boardId, seasonId, memberId])
+  @@index([seasonId, status])
+  @@index([memberId])
+}
+
+model Invite {
+  id               String    @id @default(uuid())
+  boardId          String
+  reservedMemberId String?
+  tokenHash        String    @unique
+  expiresAt        DateTime?
+  maxUses          Int       @default(1)
+  usedCount        Int       @default(0)
+  revokedAt        DateTime?
+  createdByUserId  String?
+  createdAt        DateTime  @default(now())
+
+  board          Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  reservedMember Member? @relation(fields: [reservedMemberId], references: [id], onDelete: SetNull)
+  createdBy      User?   @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([boardId])
+  @@index([reservedMemberId])
+}
+
+model PlayerSession {
+  id        String    @id @default(uuid())
+  boardId   String
+  memberId  String
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  board  Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([boardId, memberId])
+  @@index([expiresAt])
+}
+
+model SeasonResult {
+  id             String   @id @default(uuid())
+  boardId        String
+  seasonId       String
+  version        Int      @default(1)
+  snapshotJson   Json
+  closedByUserId String?
+  createdAt      DateTime @default(now())
+
+  board    Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season   Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  closedBy User?  @relation(fields: [closedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([boardId, seasonId])
+}
+
+model AwardWinner {
+  id                 String   @id @default(uuid())
+  boardId            String
+  seasonId           String
+  awardId            String?
+  entryId            String?
+  ownerMemberId      String?
+  awardTitle         String
+  entryCommanderName String
+  deckName           String
+  totalScore         Int
+  templateKey        String?
+  createdAt          DateTime @default(now())
+
+  board       Board   @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season      Season  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  award       Award?  @relation(fields: [awardId], references: [id], onDelete: SetNull)
+  entry       Entry?  @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  ownerMember Member? @relation(fields: [ownerMemberId], references: [id], onDelete: SetNull)
+
+  @@unique([boardId, seasonId, awardId])
+  @@index([boardId, ownerMemberId])
+  @@index([boardId, templateKey])
+}
+
+model StripeEvent {
+  id          String    @id
+  boardId     String?
+  type        String
+  status      String    @default("received")
+  payload     Json
+  attempts    Int       @default(0)
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+
+  board Board? @relation(fields: [boardId], references: [id], onDelete: SetNull)
+
+  @@index([boardId])
+  @@index([status, createdAt])
+}
+
 model Member {
-  id               String      @id @default(uuid())
-  name             String      @unique
-  color            String
-  createdAt        DateTime    @default(now())
-  ownedEntries     Entry[]     @relation("EntryOwner")
-  submittedEntries Entry[]     @relation("EntrySubmitter")
+  id        String   @id @default(uuid())
+  boardId   String?
+  name      String   @unique
+  color     String
+  createdAt DateTime @default(now())
+
+  board            Board?          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  seasonMembers    SeasonMember[]
+  reservedInvites  Invite[]
+  playerSessions   PlayerSession[]
+  awardWinners     AwardWinner[]
+  ownedEntries     Entry[]         @relation("EntryOwner")
+  submittedEntries Entry[]         @relation("EntrySubmitter")
   ballots          Ballot[]
   upvotes          Upvote[]
   events           VoteEvent[]
   deckComments     DeckComment[]
+
+  @@index([boardId])
 }
 
 model Award {
-  id        String   @id @default(uuid())
-  title     String
-  citation  String
-  sortOrder Int      @unique
-  createdAt DateTime @default(now())
-  ballots   Ballot[]
-  upvotes   Upvote[]
+  id          String   @id @default(uuid())
+  boardId     String?
+  seasonId    String?
+  title       String
+  citation    String
+  sortOrder   Int      @unique
+  templateKey String?
+  artKey      Int?
+  createdAt   DateTime @default(now())
+
+  board        Board?        @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season       Season?       @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  ballots      Ballot[]
+  upvotes      Upvote[]
+  voteEvents   VoteEvent[]
+  awardWinners AwardWinner[]
+
+  @@index([boardId, seasonId])
+  @@index([boardId, seasonId, sortOrder])
 }
 
 model Entry {
   id              String    @id @default(uuid())
+  boardId         String?
+  seasonId        String?
   scryfallId      String
   commanderName   String
   imageUrl        String
@@ -47,18 +305,24 @@ model Entry {
   isDemo          Boolean   @default(false)
   createdAt       DateTime  @default(now())
 
-  owner       Member        @relation("EntryOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  submittedBy Member        @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
-  ballots     Ballot[]
-  upvotes     Upvote[]
-  comments    DeckComment[]
+  board        Board?        @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season       Season?       @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  owner        Member        @relation("EntryOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  submittedBy  Member        @relation("EntrySubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
+  ballots      Ballot[]
+  upvotes      Upvote[]
+  comments     DeckComment[]
+  awardWinners AwardWinner[]
 
   @@index([ownerId])
   @@index([scryfallId])
+  @@index([boardId, seasonId])
 }
 
 model Ballot {
   id        String   @id @default(uuid())
+  boardId   String?
+  seasonId  String?
   awardId   String
   entryId   String
   memberId  String
@@ -66,35 +330,48 @@ model Ballot {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  award  Award  @relation(fields: [awardId], references: [id], onDelete: Cascade)
-  entry  Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  board  Board?  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season Season? @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  award  Award   @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  entry  Entry   @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  member Member  @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   @@unique([awardId, memberId, rank])
   @@unique([awardId, memberId, entryId])
   @@index([awardId])
   @@index([memberId])
   @@index([awardId, memberId])
+  @@index([boardId, seasonId])
+  @@index([boardId, seasonId, awardId, memberId])
 }
 
 model Upvote {
   id        String   @id @default(uuid())
+  boardId   String?
+  seasonId  String?
   awardId   String
   entryId   String
   memberId  String
   createdAt DateTime @default(now())
 
-  award  Award  @relation(fields: [awardId], references: [id], onDelete: Cascade)
-  entry  Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  board  Board?  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season Season? @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  award  Award   @relation(fields: [awardId], references: [id], onDelete: Cascade)
+  entry  Entry   @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  member Member  @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   @@unique([awardId, entryId, memberId])
   @@index([awardId])
   @@index([memberId])
+  @@index([boardId, seasonId])
+  @@index([boardId, seasonId, awardId])
 }
 
 model VoteEvent {
   id            String   @id @default(uuid())
+  boardId       String?
+  seasonId      String?
+  awardId       String?
   memberId      String?
   memberName    String
   memberColor   String
@@ -103,13 +380,21 @@ model VoteEvent {
   action        String
   createdAt     DateTime @default(now())
 
+  board  Board?  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season Season? @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  award  Award?  @relation(fields: [awardId], references: [id], onDelete: SetNull)
   member Member? @relation(fields: [memberId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+  @@index([boardId, seasonId])
+  @@index([boardId, seasonId, createdAt])
+  @@index([boardId, seasonId, awardId, createdAt])
 }
 
 model DeckComment {
   id          String   @id @default(uuid())
+  boardId     String?
+  seasonId    String?
   entryId     String
   authorId    String?
   kind        String   @default("comment")
@@ -117,8 +402,12 @@ model DeckComment {
   content     String
   createdAt   DateTime @default(now())
 
+  board  Board?  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  season Season? @relation(fields: [seasonId], references: [id], onDelete: Cascade)
   entry  Entry   @relation(fields: [entryId], references: [id], onDelete: Cascade)
   author Member? @relation(fields: [authorId], references: [id], onDelete: SetNull)
 
   @@index([entryId, createdAt])
+  @@index([boardId, seasonId])
+  @@index([boardId, seasonId, entryId, createdAt])
 }

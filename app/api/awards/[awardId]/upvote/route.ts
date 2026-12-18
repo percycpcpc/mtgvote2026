@@ -62,12 +62,19 @@ export async function POST(
         },
       });
 
+      const awardScope = {
+        ...(award.boardId ? { boardId: award.boardId } : {}),
+        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+      };
+
       if (!existing) {
         await tx.upvote.create({
-          data: { awardId, entryId, memberId: actorId },
+          data: { ...awardScope, awardId, entryId, memberId: actorId },
         });
         await tx.voteEvent.create({
           data: {
+            ...awardScope,
+            awardId: award.id,
             memberId: actor.id,
             memberName: actor.name,
             memberColor: actor.color,
@@ -153,8 +160,14 @@ export async function DELETE(
       });
 
       if (deleted.count > 0 && entry) {
+        const awardScope = {
+          ...(award.boardId ? { boardId: award.boardId } : {}),
+          ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+        };
         await tx.voteEvent.create({
           data: {
+            ...awardScope,
+            awardId: award.id,
             memberId: actor.id,
             memberName: actor.name,
             memberColor: actor.color,

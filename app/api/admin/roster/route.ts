@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { getDefaultScope } from "@/lib/board-context";
 import { serializeDeckComment } from "@/lib/comments";
 import { prisma } from "@/lib/prisma";
 import { computeAwardStandings, partitionAwardStandings } from "@/lib/scoring";
-import { ENTRY_INCLUDE, serializeEntry, serializeMember } from "@/lib/serializers";
+import { getEntryInclude, serializeEntry, serializeMember } from "@/lib/serializers";
 import type { AdminDeckCommentDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -17,16 +18,24 @@ export async function GET() {
       );
     }
 
+    const scope = await getDefaultScope();
+    const memberWhere = scope ? { boardId: scope.boardId } : undefined;
+    const seasonalWhere = scope
+      ? { boardId: scope.boardId, seasonId: scope.seasonId }
+      : undefined;
+
     const [members, awards, entriesRaw, ballots, upvotes, commentsRaw] = await Promise.all([
-      prisma.member.findMany({ orderBy: { createdAt: "asc" } }),
-      prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
+      prisma.member.findMany({ where: memberWhere, orderBy: { createdAt: "asc" } }),
+      prisma.award.findMany({ where: seasonalWhere, orderBy: { sortOrder: "asc" } }),
       prisma.entry.findMany({
-        include: ENTRY_INCLUDE,
+        where: seasonalWhere,
+        include: getEntryInclude(scope ?? undefined),
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
-      prisma.ballot.findMany(),
-      prisma.upvote.findMany(),
+      prisma.ballot.findMany({ where: seasonalWhere }),
+      prisma.upvote.findMany({ where: seasonalWhere }),
       prisma.deckComment.findMany({
+        where: seasonalWhere,
         include: {
           author: { select: { id: true, name: true, color: true } },
           entry: {

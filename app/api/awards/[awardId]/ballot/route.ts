@@ -88,6 +88,11 @@ export async function PUT(
 
       const plan = computeBallotTransition(previousBallots, validation.normalized);
 
+      const awardScope = {
+        ...(award.boardId ? { boardId: award.boardId } : {}),
+        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+      };
+
       // Replace voter's Top 3 for this award atomically
       await tx.ballot.deleteMany({
         where: { awardId, memberId: actorId },
@@ -96,6 +101,7 @@ export async function PUT(
       if (plan.toInsert.length > 0) {
         await tx.ballot.createMany({
           data: plan.toInsert.map((item) => ({
+            ...awardScope,
             awardId,
             memberId: actorId,
             entryId: item.entryId,
@@ -123,6 +129,8 @@ export async function PUT(
           data: plan.events.map((ev) => {
             const entry = entryMap.get(ev.entryId);
             return {
+              ...awardScope,
+              awardId: award.id,
               memberId: actor.id,
               memberName: actor.name,
               memberColor: actor.color,
@@ -253,10 +261,17 @@ export async function DELETE(
         removedUpvotes = deletedUpvotes.count;
       }
 
+      const awardScope = {
+        ...(award.boardId ? { boardId: award.boardId } : {}),
+        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+      };
+
       const eventsToCreate = [
         ...existingBallots.map((b) => {
           const entry = entryMap.get(b.entryId);
           return {
+            ...awardScope,
+            awardId: award.id,
             memberId: actor.id,
             memberName: actor.name,
             memberColor: actor.color,
@@ -269,6 +284,8 @@ export async function DELETE(
         ...upvotesToRemove.map((u) => {
           const entry = entryMap.get(u.entryId);
           return {
+            ...awardScope,
+            awardId: award.id,
             memberId: actor.id,
             memberName: actor.name,
             memberColor: actor.color,

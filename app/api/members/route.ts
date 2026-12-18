@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getDefaultScope } from "@/lib/board-context";
 import { prisma } from "@/lib/prisma";
 import { pickNextPaletteColor } from "@/lib/scoring";
 import { serializeMember } from "@/lib/serializers";
@@ -16,7 +17,11 @@ const createMemberSchema = z.object({
 
 export async function GET() {
   try {
-    const members = await prisma.member.findMany({ orderBy: { createdAt: "asc" } });
+    const scope = await getDefaultScope();
+    const members = await prisma.member.findMany({
+      where: scope ? { boardId: scope.boardId } : undefined,
+      orderBy: { createdAt: "asc" },
+    });
     return NextResponse.json({ members: members.map(serializeMember) });
   } catch (err) {
     console.error("GET /api/members failed:", err);
@@ -50,11 +55,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const allMembers = await prisma.member.findMany({ select: { color: true } });
+    const scope = await getDefaultScope();
+    const allMembers = await prisma.member.findMany({
+      where: scope ? { boardId: scope.boardId } : undefined,
+      select: { color: true },
+    });
     const color = pickNextPaletteColor(allMembers.map((m) => m.color));
 
-    const created = await prisma.member.create({
-      data: { name, color },
+    const created = await prisma.$transaction(async (tx) => {
+      const member = await tx.member.create({
+        data: {
+          ...(scope ? { boardId: scope.boardId } : {}),
+          name,
+          color,
+        },
+      });
+
+      if (scope && typeof tx.seasonMember?.upsert === "function") {
+        await tx.seasonMember.upsert({
+          where: {
+            boardId_seasonId_memberId: {
+              boardId: scope.boardId,
+              seasonId: scope.seasonId,
+              memberId: member.id,
+            },
+          },
+          update: {
+            displayName: member.name,
+            color: member.color,
+            status: "active",
+          },
+          create: {
+            boardId: scope.boardId,
+            seasonId: scope.seasonId,
+            memberId: member.id,
+            displayName: member.name,
+            color: member.color,
+            status: "active",
+          },
+        });
+      }
+
+      return member;
     });
 
     return NextResponse.json({ member: serializeMember(created) }, { status: 201 });

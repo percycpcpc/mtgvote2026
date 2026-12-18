@@ -80,7 +80,10 @@ export async function POST(
     const { actorId, kind, isAnonymous, content } = parsed.data;
 
     const [entry, actor] = await Promise.all([
-      prisma.entry.findUnique({ where: { id: entryId }, select: { id: true } }),
+      prisma.entry.findUnique({
+        where: { id: entryId },
+        select: { id: true, boardId: true, seasonId: true },
+      }),
       prisma.member.findUnique({
         where: { id: actorId },
         select: { id: true, name: true, color: true },
@@ -119,6 +122,8 @@ export async function POST(
     // Intentionally do NOT write a VoteEvent so anonymous (or casual) comments never leak activity
     const created = await prisma.deckComment.create({
       data: {
+        ...(entry.boardId ? { boardId: entry.boardId } : {}),
+        ...(entry.seasonId ? { seasonId: entry.seasonId } : {}),
         entryId,
         authorId: actor.id,
         kind,

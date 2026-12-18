@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { getDefaultScope } from "@/lib/board-context";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +28,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const scope = await getDefaultScope();
+    const seasonalWhere = scope
+      ? { boardId: scope.boardId, seasonId: scope.seasonId }
+      : undefined;
+
     const counts = await prisma.$transaction(async (tx) => {
-      const ballots = await tx.ballot.deleteMany();
-      const upvotes = await tx.upvote.deleteMany();
-      const events = await tx.voteEvent.deleteMany();
+      const ballots = await tx.ballot.deleteMany({ where: seasonalWhere });
+      const upvotes = await tx.upvote.deleteMany({ where: seasonalWhere });
+      const events = await tx.voteEvent.deleteMany({ where: seasonalWhere });
       return {
         deletedBallots: ballots.count,
         deletedUpvotes: upvotes.count,

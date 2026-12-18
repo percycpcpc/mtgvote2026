@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { getDefaultScope } from "@/lib/board-context";
 import { prisma } from "@/lib/prisma";
 import { serializeAward } from "@/lib/serializers";
 
@@ -43,20 +44,30 @@ export async function POST(request: NextRequest) {
     }
 
     const { title, citation } = parsed.data;
+    const scope = await getDefaultScope();
+    const seasonalWhere = scope
+      ? { boardId: scope.boardId, seasonId: scope.seasonId }
+      : undefined;
 
     const result = await prisma.$transaction(async (tx) => {
-      const agg = await tx.award.aggregate({ _max: { sortOrder: true } });
+      const agg = await tx.award.aggregate({
+        where: seasonalWhere,
+        _max: { sortOrder: true },
+      });
       const nextSortOrder = (agg._max.sortOrder ?? 0) + 1;
 
       const created = await tx.award.create({
         data: {
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
           title,
           citation,
           sortOrder: nextSortOrder,
+          artKey: nextSortOrder,
         },
       });
 
       const allAwards = await tx.award.findMany({
+        where: seasonalWhere,
         orderBy: { sortOrder: "asc" },
       });
 
@@ -106,6 +117,11 @@ export async function PUT(request: NextRequest) {
       );
     }
 
+    const scope = await getDefaultScope();
+    const seasonalWhere = scope
+      ? { boardId: scope.boardId, seasonId: scope.seasonId }
+      : undefined;
+
     const updated = await prisma.$transaction(async (tx) => {
       // Shift to temporary negative sort orders first to avoid unique collisions while swapping
       for (let i = 0; i < awards.length; i++) {
@@ -124,7 +140,10 @@ export async function PUT(request: NextRequest) {
           },
         });
       }
-      return tx.award.findMany({ orderBy: { sortOrder: "asc" } });
+      return tx.award.findMany({
+        where: seasonalWhere,
+        orderBy: { sortOrder: "asc" },
+      });
     });
 
     return NextResponse.json({ awards: updated.map(serializeAward) });

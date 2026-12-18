@@ -13,7 +13,8 @@
     "prisma:generate": "prisma generate",
     "seed": "node scripts/seed.mjs",
     "seed:demo": "node scripts/seed-demo.mjs",
-    "refresh:art": "node scripts/refresh-card-art.mjs"
+    "refresh:art": "node scripts/refresh-card-art.mjs",
+    "backfill:boards": "node scripts/backfill-boards.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.0",

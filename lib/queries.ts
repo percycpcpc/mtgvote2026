@@ -1,4 +1,5 @@
 import { isAdminAuthenticated } from "./admin-auth";
+import { getDefaultScope, type BoardSeasonScope } from "./board-context";
 import { AWARD_REVEAL_THRESHOLD } from "./constants";
 import { prisma } from "./prisma";
 import {
@@ -6,13 +7,7 @@ import {
   computeOverallStandings,
   partitionAwardStandings,
 } from "./scoring";
-import {
-  ENTRY_INCLUDE,
-  serializeAward,
-  serializeEntry,
-  serializeMember,
-  serializeVoteEvent,
-} from "./serializers";
+import { createScopedSerializers } from "./serializers";
 import type {
   AwardResultsResponse,
   AwardStandingDTO,
@@ -22,6 +17,13 @@ import type {
   CeremonyAwardBoard,
   CeremonyResponse,
 } from "./types";
+
+async function resolveActiveScope(
+  scope?: BoardSeasonScope
+): Promise<BoardSeasonScope | null> {
+  if (scope) return scope;
+  return getDefaultScope();
+}
 
 function countSealedOverallEntries(
   rawStandingsByAward: AwardStandingDTO[][],
@@ -43,29 +45,45 @@ function countSealedOverallEntries(
 }
 
 export async function getBootstrapData(
-  viewerId?: string | null
+  viewerId?: string | null,
+  scope?: BoardSeasonScope
 ): Promise<BootstrapResponse> {
+  const activeScope = await resolveActiveScope(scope);
+  const memberWhere = activeScope ? { boardId: activeScope.boardId } : undefined;
+  const seasonalWhere = activeScope
+    ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
+    : undefined;
+  const serializers = createScopedSerializers(activeScope ?? undefined);
+
   const [membersRaw, awardsRaw, entriesRaw, ballots, upvotes, eventsRaw, isAdmin] =
     await Promise.all([
-      prisma.member.findMany({ orderBy: { createdAt: "asc" } }),
-      prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
+      prisma.member.findMany({
+        where: memberWhere,
+        orderBy: { createdAt: "asc" },
+      }),
+      prisma.award.findMany({
+        where: seasonalWhere,
+        orderBy: { sortOrder: "asc" },
+      }),
       prisma.entry.findMany({
-        include: ENTRY_INCLUDE,
+        where: seasonalWhere,
+        include: serializers.entryInclude,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
-      prisma.ballot.findMany(),
-      prisma.upvote.findMany(),
+      prisma.ballot.findMany({ where: seasonalWhere }),
+      prisma.upvote.findMany({ where: seasonalWhere }),
       prisma.voteEvent.findMany({
+        where: seasonalWhere,
         orderBy: { createdAt: "desc" },
         take: 25,
       }),
       isAdminAuthenticated(),
     ]);
 
-  const members = membersRaw.map(serializeMember);
-  const awards = awardsRaw.map(serializeAward);
-  const entries = entriesRaw.map(serializeEntry);
-  const recentEvents = eventsRaw.map(serializeVoteEvent);
+  const members = membersRaw.map(serializers.serializeMember);
+  const awards = awardsRaw.map(serializers.serializeAward);
+  const entries = entriesRaw.map(serializers.serializeEntry);
+  const recentEvents = eventsRaw.map(serializers.serializeVoteEvent);
 
   const totalsByAward: Record<string, AwardTotalsDTO> = {};
   const viewerVotedAwardIds: string[] = [];
@@ -145,28 +163,55 @@ export async function getBootstrapData(
 
 export async function getAwardResultsData(
   awardId: string,
-  viewerId?: string | null
+  viewerId?: string | null,
+  scope?: BoardSeasonScope
 ): Promise<AwardResultsResponse | null> {
-  const awardsRaw = await prisma.award.findMany({ orderBy: { sortOrder: "asc" } });
+  const activeScope = await resolveActiveScope(scope);
+  const seasonalWhere = activeScope
+    ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
+    : undefined;
+  const serializers = createScopedSerializers(activeScope ?? undefined);
+
+  const awardsRaw = await prisma.award.findMany({
+    where: seasonalWhere,
+    orderBy: { sortOrder: "asc" },
+  });
   const awardIndex = awardsRaw.findIndex((a) => a.id === awardId);
   if (awardIndex === -1) return null;
 
   const awardRaw = awardsRaw[awardIndex];
   const [entriesRaw, ballots, upvotes, eventsRaw] = await Promise.all([
     prisma.entry.findMany({
-      include: ENTRY_INCLUDE,
+      where: seasonalWhere,
+      include: serializers.entryInclude,
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
-    prisma.ballot.findMany({ where: { awardId } }),
-    prisma.upvote.findMany({ where: { awardId } }),
+    prisma.ballot.findMany({
+      where: {
+        awardId,
+        ...(seasonalWhere ?? {}),
+      },
+    }),
+    prisma.upvote.findMany({
+      where: {
+        awardId,
+        ...(seasonalWhere ?? {}),
+      },
+    }),
     prisma.voteEvent.findMany({
-      where: { awardTitle: awardRaw.title },
+      where: {
+        ...(seasonalWhere ?? {}),
+        OR: [
+          { awardId: awardRaw.id },
+          { awardId: null, awardTitle: awardRaw.title },
+        ],
+      },
       orderBy: { createdAt: "desc" },
       take: 15,
     }),
   ]);
 
-  const entries = entriesRaw.map(serializeEntry);
+  const entries = entriesRaw.map(serializers.serializeEntry);
   const allStandings = computeAwardStandings(
     entries,
     ballots,
@@ -193,7 +238,7 @@ export async function getAwardResultsData(
   }
 
   return {
-    award: serializeAward(awardRaw),
+    award: serializers.serializeAward(awardRaw),
     awardIndex: awardIndex + 1,
     totalAwards: awardsRaw.length,
     prevAwardId:
@@ -208,33 +253,46 @@ export async function getAwardResultsData(
     standings: revealed,
     sealedCount,
     revealThreshold: AWARD_REVEAL_THRESHOLD,
-    recentEvents: eventsRaw.map(serializeVoteEvent),
+    recentEvents: eventsRaw.map(serializers.serializeVoteEvent),
     viewerBallot,
     viewerUpvotedEntryIds,
   };
 }
 
 export async function getCeremonyData(
-  viewerId?: string | null
+  viewerId?: string | null,
+  scope?: BoardSeasonScope
 ): Promise<CeremonyResponse> {
+  const activeScope = await resolveActiveScope(scope);
+  const memberWhere = activeScope ? { boardId: activeScope.boardId } : undefined;
+  const seasonalWhere = activeScope
+    ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
+    : undefined;
+  const serializers = createScopedSerializers(activeScope ?? undefined);
+
   const [membersCount, awardsRaw, entriesRaw, ballots, upvotes, eventsRaw] =
     await Promise.all([
-      prisma.member.count(),
-      prisma.award.findMany({ orderBy: { sortOrder: "asc" } }),
+      prisma.member.count({ where: memberWhere }),
+      prisma.award.findMany({
+        where: seasonalWhere,
+        orderBy: { sortOrder: "asc" },
+      }),
       prisma.entry.findMany({
-        include: ENTRY_INCLUDE,
+        where: seasonalWhere,
+        include: serializers.entryInclude,
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       }),
-      prisma.ballot.findMany(),
-      prisma.upvote.findMany(),
+      prisma.ballot.findMany({ where: seasonalWhere }),
+      prisma.upvote.findMany({ where: seasonalWhere }),
       prisma.voteEvent.findMany({
+        where: seasonalWhere,
         orderBy: { createdAt: "desc" },
         take: 25,
       }),
     ]);
 
-  const awards = awardsRaw.map(serializeAward);
-  const entries = entriesRaw.map(serializeEntry);
+  const awards = awardsRaw.map(serializers.serializeAward);
+  const entries = entriesRaw.map(serializers.serializeEntry);
 
   const allVoterIds = new Set<string>();
   const rawStandingsByAward: AwardStandingDTO[][] = [];
@@ -283,7 +341,7 @@ export async function getCeremonyData(
     overallSealedCount,
     totalEntries: entries.length,
     revealThreshold: AWARD_REVEAL_THRESHOLD,
-    recentEvents: eventsRaw.map(serializeVoteEvent),
+    recentEvents: eventsRaw.map(serializers.serializeVoteEvent),
     totalMembers: membersCount,
     activeVoters: allVoterIds.size,
     totalEnvelopesSealed,
