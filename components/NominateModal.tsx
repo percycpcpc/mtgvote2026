@@ -11,12 +11,14 @@ export function NominateModal({
   open,
   actorId,
   members,
+  apiUrl = "/api/entries",
   onClose,
   onNominated,
 }: {
   open: boolean;
   actorId: string | null;
   members: MemberDTO[];
+  apiUrl?: string;
   onClose: () => void;
   onNominated: (entry: EntryDTO) => void | Promise<void>;
 }) {
@@ -101,20 +103,23 @@ export function NominateModal({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/entries", {
+      const res = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          actorId,
           scryfallName: cardName,
           ownerId,
           deckName: deckName.trim(),
           tagline: tagline.trim(),
         }),
       });
-      const json = (await res.json()) as { entry?: EntryDTO; error?: string };
+      const json = (await res.json()) as {
+        entry?: EntryDTO;
+        error?: string;
+        message?: string;
+      };
       if (!res.ok || !json.entry) {
-        setError(json.error || "Unable to nominate this commander.");
+        setError(json.message || json.error || "Unable to nominate this commander.");
         return;
       }
       setQuery("");

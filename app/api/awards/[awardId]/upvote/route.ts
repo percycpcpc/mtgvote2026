@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
 import { getAwardResultsData } from "@/lib/queries";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
 import { canUpvoteEntry } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
 const upvoteSchema = z.object({
-  actorId: z.string().uuid("Select your guest badge before applauding a deck."),
+  actorId: z.string().uuid("Invalid voter profile ID.").optional(),
   entryId: z.string().uuid("Valid nominee entry required."),
 });
 
@@ -17,6 +23,11 @@ export async function POST(
 ) {
   try {
     const { awardId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
     const body = await request.json();
     const parsed = upvoteSchema.safeParse(body);
     if (!parsed.success) {
@@ -26,7 +37,29 @@ export async function POST(
       );
     }
 
-    const { actorId, entryId } = parsed.data;
+    const { actorId: claimedActorId, entryId } = parsed.data;
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before adding Table Salt.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor, entry] = await Promise.all([
@@ -35,12 +68,23 @@ export async function POST(
         tx.entry.findUnique({ where: { id: entryId } }),
       ]);
 
-      if (!award) return { error: "Award category not found.", status: 404 as const };
+      if (!award || (scope && (award.boardId !== scope.boardId || award.seasonId !== scope.seasonId))) {
+        return { error: "Award category not found.", status: 404 as const };
+      }
       if (!actor) return { error: "Guest profile not found.", status: 404 as const };
-      if (!entry) return { error: "Nominee entry not found.", status: 404 as const };
+      if (scope && actor.boardId && actor.boardId !== scope.boardId) {
+        return { error: "Guest profile does not belong to this board.", status: 403 as const };
+      }
+      if (!entry || (scope && (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))) {
+        return { error: "Nominee entry not found.", status: 404 as const };
+      }
 
       const voterBallots = await tx.ballot.findMany({
-        where: { awardId, memberId: actorId },
+        where: {
+          awardId,
+          memberId: actorId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
         select: { entryId: true },
       });
 
@@ -63,8 +107,12 @@ export async function POST(
       });
 
       const awardScope = {
-        ...(award.boardId ? { boardId: award.boardId } : {}),
-        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+        ...(scope?.boardId ?? award.boardId
+          ? { boardId: scope?.boardId ?? award.boardId }
+          : {}),
+        ...(scope?.seasonId ?? award.seasonId
+          ? { seasonId: scope?.seasonId ?? award.seasonId }
+          : {}),
       };
 
       if (!existing) {
@@ -83,6 +131,12 @@ export async function POST(
             action: "upvote",
           },
         });
+        if (scope && typeof tx.season?.update === "function") {
+          await tx.season.update({
+            where: { id: scope.seasonId },
+            data: { revision: { increment: 1 } },
+          });
+        }
       }
 
       return {
@@ -99,14 +153,20 @@ export async function POST(
       );
     }
 
-    const results = await getAwardResultsData(awardId, actorId);
-    return NextResponse.json({
-      upvoted: true,
-      selfVoted: txResult.selfVoted,
-      newlyCreated: txResult.newlyCreated,
-      ...results,
-    });
+    const results = await getAwardResultsData(awardId, actorId, scope ?? undefined, ctx);
+    return NextResponse.json(
+      {
+        upvoted: true,
+        selfVoted: txResult.selfVoted,
+        newlyCreated: txResult.newlyCreated,
+        ...results,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("POST /api/awards/[awardId]/upvote failed:", err);
     return NextResponse.json(
       { error: "Unable to record your upvote." },
@@ -121,8 +181,13 @@ export async function DELETE(
 ) {
   try {
     const { awardId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
     let payload: unknown = {
-      actorId: request.nextUrl.searchParams.get("actorId"),
+      actorId: request.nextUrl.searchParams.get("actorId") ?? undefined,
       entryId: request.nextUrl.searchParams.get("entryId"),
     };
 
@@ -143,7 +208,29 @@ export async function DELETE(
       );
     }
 
-    const { actorId, entryId } = parsed.data;
+    const { actorId: claimedActorId, entryId } = parsed.data;
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before updating Table Salt.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor, entry] = await Promise.all([
@@ -152,17 +239,31 @@ export async function DELETE(
         tx.entry.findUnique({ where: { id: entryId } }),
       ]);
 
-      if (!award) return { error: "Award category not found.", status: 404 as const };
+      if (!award || (scope && (award.boardId !== scope.boardId || award.seasonId !== scope.seasonId))) {
+        return { error: "Award category not found.", status: 404 as const };
+      }
       if (!actor) return { error: "Guest profile not found.", status: 404 as const };
+      if (scope && actor.boardId && actor.boardId !== scope.boardId) {
+        return { error: "Guest profile does not belong to this board.", status: 403 as const };
+      }
 
       const deleted = await tx.upvote.deleteMany({
-        where: { awardId, entryId, memberId: actorId },
+        where: {
+          awardId,
+          entryId,
+          memberId: actorId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
       });
 
       if (deleted.count > 0 && entry) {
         const awardScope = {
-          ...(award.boardId ? { boardId: award.boardId } : {}),
-          ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+          ...(scope?.boardId ?? award.boardId
+            ? { boardId: scope?.boardId ?? award.boardId }
+            : {}),
+          ...(scope?.seasonId ?? award.seasonId
+            ? { seasonId: scope?.seasonId ?? award.seasonId }
+            : {}),
         };
         await tx.voteEvent.create({
           data: {
@@ -176,6 +277,12 @@ export async function DELETE(
             action: "remove_upvote",
           },
         });
+        if (scope && typeof tx.season?.update === "function") {
+          await tx.season.update({
+            where: { id: scope.seasonId },
+            data: { revision: { increment: 1 } },
+          });
+        }
       }
 
       return { ok: true as const };
@@ -188,12 +295,18 @@ export async function DELETE(
       );
     }
 
-    const results = await getAwardResultsData(awardId, actorId);
-    return NextResponse.json({
-      upvoted: false,
-      ...results,
-    });
+    const results = await getAwardResultsData(awardId, actorId, scope ?? undefined, ctx);
+    return NextResponse.json(
+      {
+        upvoted: false,
+        ...results,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("DELETE /api/awards/[awardId]/upvote failed:", err);
     return NextResponse.json(
       { error: "Unable to withdraw your upvote." },

@@ -23,6 +23,8 @@ interface PaperBallotProps {
   queuedSaltIds: string[];
   hadSavedBallot: boolean;
   isLockedSavedView: boolean;
+  readOnly?: boolean;
+  readOnlyReason?: string | null;
   isEditingSealed: boolean;
   isDirty: boolean;
   savingBallot: boolean;
@@ -59,6 +61,8 @@ export function PaperBallot({
   queuedSaltIds,
   hadSavedBallot,
   isLockedSavedView,
+  readOnly = false,
+  readOnlyReason = null,
   isEditingSealed,
   isDirty,
   savingBallot,
@@ -108,17 +112,22 @@ export function PaperBallot({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [mobileExpanded, onSetMobileExpanded]);
 
-  const primaryLabel = savingBallot
-    ? "Saving..."
-    : withdrawingBallot
-      ? "Unsealing..."
-      : isLockedSavedView
-        ? "Edit vote"
-        : hadSavedBallot
-          ? "Save changes"
-          : "Save vote →";
+  const primaryLabel = readOnly
+    ? readOnlyReason === "SEASON_CLOSED"
+      ? "Season Closed"
+      : "Voting Disabled (Read-Only)"
+    : savingBallot
+      ? "Saving..."
+      : withdrawingBallot
+        ? "Unsealing..."
+        : isLockedSavedView
+          ? "Edit vote"
+          : hadSavedBallot
+            ? "Save changes"
+            : "Save vote →";
 
   const primaryDisabled =
+    readOnly ||
     savingBallot ||
     withdrawingBallot ||
     (!isLockedSavedView && pickCount === 0);
@@ -135,8 +144,11 @@ export function PaperBallot({
       ? effectiveSaltedIds[0]
       : "";
 
-  const defaultGuidance =
-    isLockedSavedView
+  const defaultGuidance = readOnly
+    ? readOnlyReason === "SEASON_CLOSED"
+      ? "This season is closed and crowned. Ballots are permanently locked."
+      : "This board is currently read-only. Voting is disabled."
+    : isLockedSavedView
       ? "Vote saved. Click Edit vote anytime to update."
       : pickCount === 0
         ? hadSavedBallot
@@ -236,7 +248,7 @@ export function PaperBallot({
                   </button>
                 )}
 
-                {hadSavedBallot && !isEditingSealed && (
+                {!readOnly && hadSavedBallot && !isEditingSealed && (
                   <button
                     type="button"
                     onClick={onToggleUnsealConfirm}
@@ -383,7 +395,7 @@ export function PaperBallot({
                   className="paper-salt-select"
                   aria-label="Give one bonus Table Salt point to another deck"
                   value={dropdownValue}
-                  disabled={isLockedSavedView || saltBusy}
+                  disabled={readOnly || isLockedSavedView || saltBusy}
                   onChange={(e) => {
                     const val = e.target.value;
                     onSelectSaltDropdown(val ? val : null);

@@ -1,6 +1,12 @@
 import { isAdminAuthenticated } from "./admin-auth";
-import { getDefaultScope, type BoardSeasonScope } from "./board-context";
+import {
+  getBoardWriteAccess,
+  getDefaultBoardSeason,
+  type BoardSeasonContext,
+  type BoardSeasonScope,
+} from "./board-context";
 import { AWARD_REVEAL_THRESHOLD } from "./constants";
+import { getClaimedMemberIds } from "./player-auth";
 import { prisma } from "./prisma";
 import {
   computeAwardStandings,
@@ -13,16 +19,107 @@ import type {
   AwardStandingDTO,
   AwardTotalsDTO,
   BallotRanks,
+  BoardSummaryDTO,
   BootstrapResponse,
   CeremonyAwardBoard,
   CeremonyResponse,
+  SeasonSnapshotDTO,
+  SeasonSummaryDTO,
+  WriteAccessDTO,
 } from "./types";
 
-async function resolveActiveScope(
-  scope?: BoardSeasonScope
-): Promise<BoardSeasonScope | null> {
-  if (scope) return scope;
-  return getDefaultScope();
+async function resolveScopeAndContext(
+  scope?: BoardSeasonScope,
+  ctx?: BoardSeasonContext | null
+): Promise<{ activeScope: BoardSeasonScope | null; resolvedCtx: BoardSeasonContext | null }> {
+  if (ctx) {
+    return {
+      activeScope: { boardId: ctx.board.id, seasonId: ctx.season.id },
+      resolvedCtx: ctx,
+    };
+  }
+  if (scope) {
+    return { activeScope: scope, resolvedCtx: null };
+  }
+  const defaultCtx = await getDefaultBoardSeason();
+  if (!defaultCtx) {
+    return { activeScope: null, resolvedCtx: null };
+  }
+  return {
+    activeScope: { boardId: defaultCtx.board.id, seasonId: defaultCtx.season.id },
+    resolvedCtx: defaultCtx,
+  };
+}
+
+function buildWriteAccessDTO(ctx: BoardSeasonContext | null): WriteAccessDTO | undefined {
+  if (!ctx) return undefined;
+  const access = getBoardWriteAccess(ctx.board, ctx.season);
+  return {
+    canWrite: access.canWrite,
+    ...(access.reason ? { reason: access.reason } : {}),
+    effectiveStatus: access.effectiveStatus,
+    source: ctx.board.billing?.source,
+    trialEndsAt: ctx.board.billing?.trialEndsAt
+      ? ctx.board.billing.trialEndsAt.toISOString()
+      : null,
+    paidThrough: ctx.board.billing?.paidThrough
+      ? ctx.board.billing.paidThrough.toISOString()
+      : null,
+    cancelAtPeriodEnd: ctx.board.billing?.cancelAtPeriodEnd ?? false,
+  };
+}
+
+function serializeBoardSummary(ctx: BoardSeasonContext): BoardSummaryDTO {
+  return {
+    id: ctx.board.id,
+    slug: ctx.board.slug,
+    name: ctx.board.name,
+    visibility: ctx.board.visibility,
+    joinMode: ctx.board.joinMode,
+    isDefault: ctx.board.isDefault,
+  };
+}
+
+function serializeSeasonSummary(season: {
+  id: string;
+  number: number;
+  title: string;
+  status: string;
+  openedAt: Date | null;
+  closedAt: Date | null;
+  revision: number;
+}): SeasonSummaryDTO {
+  return {
+    id: season.id,
+    number: season.number,
+    title: season.title,
+    status: season.status,
+    openedAt: season.openedAt ? season.openedAt.toISOString() : null,
+    closedAt: season.closedAt ? season.closedAt.toISOString() : null,
+    revision: season.revision,
+  };
+}
+
+async function fetchClosedSeasonSnapshot(
+  scope: BoardSeasonScope | null,
+  seasonStatus?: string | null
+): Promise<SeasonSnapshotDTO | null> {
+  if (!scope || seasonStatus !== "CLOSED") return null;
+  if (typeof prisma?.seasonResult?.findUnique !== "function") return null;
+
+  const result = await prisma.seasonResult.findUnique({
+    where: {
+      boardId_seasonId: {
+        boardId: scope.boardId,
+        seasonId: scope.seasonId,
+      },
+    },
+    select: { snapshotJson: true },
+  });
+  if (!result?.snapshotJson || typeof result.snapshotJson !== "object") {
+    return null;
+  }
+  return result.snapshotJson as unknown as SeasonSnapshotDTO;
 }
 
 function countSealedOverallEntries(
@@ -46,41 +143,75 @@ function countSealedOverallEntries(
 
 export async function getBootstrapData(
   viewerId?: string | null,
-  scope?: BoardSeasonScope
+  scope?: BoardSeasonScope,
+  ctx?: BoardSeasonContext | null
 ): Promise<BootstrapResponse> {
-  const activeScope = await resolveActiveScope(scope);
+  const { activeScope, resolvedCtx } = await resolveScopeAndContext(scope, ctx);
   const memberWhere = activeScope ? { boardId: activeScope.boardId } : undefined;
   const seasonalWhere = activeScope
     ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
     : undefined;
   const serializers = createScopedSerializers(activeScope ?? undefined);
 
-  const [membersRaw, awardsRaw, entriesRaw, ballots, upvotes, eventsRaw, isAdmin] =
-    await Promise.all([
-      prisma.member.findMany({
-        where: memberWhere,
-        orderBy: { createdAt: "asc" },
-      }),
-      prisma.award.findMany({
-        where: seasonalWhere,
-        orderBy: { sortOrder: "asc" },
-      }),
-      prisma.entry.findMany({
-        where: seasonalWhere,
-        include: serializers.entryInclude,
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      }),
-      prisma.ballot.findMany({ where: seasonalWhere }),
-      prisma.upvote.findMany({ where: seasonalWhere }),
-      prisma.voteEvent.findMany({
-        where: seasonalWhere,
-        orderBy: { createdAt: "desc" },
-        take: 25,
-      }),
-      isAdminAuthenticated(),
-    ]);
+  const [
+    membersRaw,
+    seasonMembersRaw,
+    awardsRaw,
+    entriesRaw,
+    ballots,
+    upvotes,
+    eventsRaw,
+    isAdmin,
+    seasonsRaw,
+    claimedMemberIds,
+    closedSnapshot,
+  ] = await Promise.all([
+    prisma.member.findMany({
+      where: memberWhere,
+      orderBy: { createdAt: "asc" },
+    }),
+    activeScope && typeof prisma?.seasonMember?.findMany === "function"
+      ? prisma.seasonMember.findMany({
+          where: { boardId: activeScope.boardId, seasonId: activeScope.seasonId },
+          orderBy: { createdAt: "asc" },
+        })
+      : Promise.resolve([]),
+    prisma.award.findMany({
+      where: seasonalWhere,
+      orderBy: { sortOrder: "asc" },
+    }),
+    prisma.entry.findMany({
+      where: seasonalWhere,
+      include: serializers.entryInclude,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }),
+    prisma.ballot.findMany({ where: seasonalWhere }),
+    prisma.upvote.findMany({ where: seasonalWhere }),
+    prisma.voteEvent.findMany({
+      where: seasonalWhere,
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    }),
+    isAdminAuthenticated(activeScope?.boardId),
+    resolvedCtx && typeof prisma?.season?.findMany === "function"
+      ? prisma.season.findMany({
+          where: { boardId: resolvedCtx.board.id },
+          orderBy: { number: "desc" },
+        })
+      : Promise.resolve([]),
+    activeScope ? getClaimedMemberIds(activeScope.boardId) : Promise.resolve([]),
+    fetchClosedSeasonSnapshot(activeScope, resolvedCtx?.season.status),
+  ]);
 
-  const members = membersRaw.map(serializers.serializeMember);
+  const members =
+    seasonMembersRaw.length > 0
+      ? seasonMembersRaw
+          .filter((sm) => sm.status === "active")
+          .map(serializers.serializeSeasonMember)
+      : membersRaw
+          .filter((m) => !("retiredAt" in m) || !m.retiredAt)
+          .map(serializers.serializeMember);
+
   const awards = awardsRaw.map(serializers.serializeAward);
   const entries = entriesRaw.map(serializers.serializeEntry);
   const recentEvents = eventsRaw.map(serializers.serializeVoteEvent);
@@ -90,6 +221,10 @@ export async function getBootstrapData(
   const rawStandingsByAward: AwardStandingDTO[][] = [];
   let totalEnvelopesSealed = 0;
 
+  const snapshotAwardMap = new Map(
+    (closedSnapshot?.awards ?? []).map((a) => [a.award.id, a])
+  );
+
   for (const award of awards) {
     const awardBallots = ballots.filter((b) => b.awardId === award.id);
     const awardUpvotes = upvotes.filter((u) => u.awardId === award.id);
@@ -98,6 +233,35 @@ export async function getBootstrapData(
 
     const viewerVoted = Boolean(viewerId && distinctBallotVoters.has(viewerId));
     if (viewerVoted) viewerVotedAwardIds.push(award.id);
+
+    const snapAward = snapshotAwardMap.get(award.id);
+    if (snapAward) {
+      const top = snapAward.winner ?? snapAward.standings[0] ?? null;
+      totalsByAward[award.id] = {
+        awardId: award.id,
+        ballotCount: awardBallots.length,
+        voterCount: snapAward.voterCount,
+        upvoteCount: awardUpvotes.length,
+        totalPoints: snapAward.totalPoints,
+        revealedCount: snapAward.standings.length,
+        sealedCount: snapAward.sealedCount,
+        viewerVoted,
+        leader: top
+          ? {
+              entryId: top.entry.id,
+              commanderName: top.entry.commanderName,
+              deckName: top.entry.deckName,
+              artCropUrl: top.entry.artCropUrl,
+              displayImageUrl: top.entry.displayImageUrl ?? top.entry.imageUrl,
+              ownerName: top.owner.name,
+              ownerColor: top.owner.color,
+              totalScore: top.totalScore,
+              upvoteCount: top.upvoteCount,
+            }
+          : null,
+      };
+      continue;
+    }
 
     const allStandings = computeAwardStandings(
       entries,
@@ -137,13 +301,16 @@ export async function getBootstrapData(
     };
   }
 
-  const overallStandings = computeOverallStandings(entries, awards, ballots, upvotes);
+  const overallStandings = closedSnapshot
+    ? closedSnapshot.overallStandings
+    : computeOverallStandings(entries, awards, ballots, upvotes);
   const overallLeader = overallStandings[0] ?? null;
   const revealedOverallIds = new Set(overallStandings.map((s) => s.entry.id));
-  const overallSealedCount = countSealedOverallEntries(
-    rawStandingsByAward,
-    revealedOverallIds
-  );
+  const overallSealedCount = closedSnapshot
+    ? closedSnapshot.overallSealedCount
+    : countSealedOverallEntries(rawStandingsByAward, revealedOverallIds);
+
+  const writeAccess = buildWriteAccessDTO(resolvedCtx);
 
   return {
     members,
@@ -156,17 +323,33 @@ export async function getBootstrapData(
     overallSealedCount,
     revealThreshold: AWARD_REVEAL_THRESHOLD,
     viewerVotedAwardIds,
-    totalEnvelopesSealed,
+    totalEnvelopesSealed: closedSnapshot
+      ? closedSnapshot.totalEnvelopesSealed
+      : totalEnvelopesSealed,
     isAdmin,
+    viewerMemberId: viewerId ?? null,
+    claimedMemberIds,
+    ...(resolvedCtx
+      ? {
+          board: serializeBoardSummary(resolvedCtx),
+          season: serializeSeasonSummary(resolvedCtx.season),
+          seasons:
+            seasonsRaw.length > 0
+              ? seasonsRaw.map(serializeSeasonSummary)
+              : [serializeSeasonSummary(resolvedCtx.season)],
+          writeAccess,
+        }
+      : {}),
   };
 }
 
 export async function getAwardResultsData(
   awardId: string,
   viewerId?: string | null,
-  scope?: BoardSeasonScope
+  scope?: BoardSeasonScope,
+  ctx?: BoardSeasonContext | null
 ): Promise<AwardResultsResponse | null> {
-  const activeScope = await resolveActiveScope(scope);
+  const { activeScope, resolvedCtx } = await resolveScopeAndContext(scope, ctx);
   const seasonalWhere = activeScope
     ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
     : undefined;
@@ -180,7 +363,7 @@ export async function getAwardResultsData(
   if (awardIndex === -1) return null;
 
   const awardRaw = awardsRaw[awardIndex];
-  const [entriesRaw, ballots, upvotes, eventsRaw] = await Promise.all([
+  const [entriesRaw, ballots, upvotes, eventsRaw, closedSnapshot] = await Promise.all([
     prisma.entry.findMany({
       where: seasonalWhere,
       include: serializers.entryInclude,
@@ -209,17 +392,33 @@ export async function getAwardResultsData(
       orderBy: { createdAt: "desc" },
       take: 15,
     }),
+    fetchClosedSeasonSnapshot(activeScope, resolvedCtx?.season.status),
   ]);
 
   const entries = entriesRaw.map(serializers.serializeEntry);
-  const allStandings = computeAwardStandings(
-    entries,
-    ballots,
-    upvotes,
-    awardId,
-    viewerId
-  );
-  const { revealed, sealedCount } = partitionAwardStandings(allStandings);
+  const snapAward = closedSnapshot?.awards.find((a) => a.award.id === awardId) ?? null;
+
+  let revealed: AwardStandingDTO[];
+  let sealedCount: number;
+  if (snapAward) {
+    revealed = snapAward.standings.map((s) => ({
+      ...s,
+      viewerRank: null,
+      viewerUpvoted: false,
+    }));
+    sealedCount = snapAward.sealedCount;
+  } else {
+    const allStandings = computeAwardStandings(
+      entries,
+      ballots,
+      upvotes,
+      awardId,
+      viewerId
+    );
+    const partitioned = partitionAwardStandings(allStandings);
+    revealed = partitioned.revealed;
+    sealedCount = partitioned.sealedCount;
+  }
 
   const viewerBallot: BallotRanks = { "1": null, "2": null, "3": null };
   const viewerUpvotedEntryIds: string[] = [];
@@ -256,19 +455,71 @@ export async function getAwardResultsData(
     recentEvents: eventsRaw.map(serializers.serializeVoteEvent),
     viewerBallot,
     viewerUpvotedEntryIds,
+    ...(resolvedCtx
+      ? {
+          seasonStatus: resolvedCtx.season.status,
+          closedAt: resolvedCtx.season.closedAt
+            ? resolvedCtx.season.closedAt.toISOString()
+            : null,
+          writeAccess: buildWriteAccessDTO(resolvedCtx),
+        }
+      : {}),
   };
 }
 
 export async function getCeremonyData(
   viewerId?: string | null,
-  scope?: BoardSeasonScope
+  scope?: BoardSeasonScope,
+  ctx?: BoardSeasonContext | null
 ): Promise<CeremonyResponse> {
-  const activeScope = await resolveActiveScope(scope);
+  const { activeScope, resolvedCtx } = await resolveScopeAndContext(scope, ctx);
   const memberWhere = activeScope ? { boardId: activeScope.boardId } : undefined;
   const seasonalWhere = activeScope
     ? { boardId: activeScope.boardId, seasonId: activeScope.seasonId }
     : undefined;
   const serializers = createScopedSerializers(activeScope ?? undefined);
+  const writeAccess = buildWriteAccessDTO(resolvedCtx);
+
+  // If season is CLOSED, serve directly from the immutable SeasonResult.snapshotJson
+  const closedSnapshot = await fetchClosedSeasonSnapshot(
+    activeScope,
+    resolvedCtx?.season.status
+  );
+  if (closedSnapshot) {
+    const awardBoards: CeremonyAwardBoard[] = closedSnapshot.awards.map((item) => ({
+      award: item.award,
+      standings: item.standings.map((s) => ({
+        ...s,
+        viewerRank: null,
+        viewerUpvoted: false,
+      })),
+      sealedCount: item.sealedCount,
+      voterCount: item.voterCount,
+      totalPoints: item.totalPoints,
+      winner: item.winner,
+      viewerVoted: false,
+    }));
+
+    return {
+      awards: awardBoards,
+      overallStandings: closedSnapshot.overallStandings,
+      overallSealedCount: closedSnapshot.overallSealedCount,
+      totalEntries: closedSnapshot.totalEntries,
+      revealThreshold: closedSnapshot.revealThreshold ?? AWARD_REVEAL_THRESHOLD,
+      recentEvents: [],
+      totalMembers: closedSnapshot.totalMembers,
+      activeVoters: closedSnapshot.activeVoters,
+      totalEnvelopesSealed: closedSnapshot.totalEnvelopesSealed,
+      seasonStatus: "CLOSED",
+      closedAt: closedSnapshot.closedAt,
+      isSnapshot: true,
+      seasonNumber: closedSnapshot.seasonNumber,
+      seasonTitle: closedSnapshot.seasonTitle,
+      boardName: closedSnapshot.boardName,
+      boardSlug: closedSnapshot.boardSlug,
+      writeAccess,
+    };
+  }
 
   const [membersCount, awardsRaw, entriesRaw, ballots, upvotes, eventsRaw] =
     await Promise.all([
@@ -325,6 +576,7 @@ export async function getCeremonyData(
       voterCount: voters.size,
       totalPoints,
       viewerVoted: Boolean(viewerId && voters.has(viewerId)),
+      winner: revealed[0] ?? null,
     };
   });
 
@@ -345,5 +597,19 @@ export async function getCeremonyData(
     totalMembers: membersCount,
     activeVoters: allVoterIds.size,
     totalEnvelopesSealed,
+    ...(resolvedCtx
+      ? {
+          seasonStatus: resolvedCtx.season.status,
+          closedAt: resolvedCtx.season.closedAt
+            ? resolvedCtx.season.closedAt.toISOString()
+            : null,
+          isSnapshot: false,
+          seasonNumber: resolvedCtx.season.number,
+          seasonTitle: resolvedCtx.season.title,
+          boardName: resolvedCtx.board.name,
+          boardSlug: resolvedCtx.board.slug,
+          writeAccess,
+        }
+      : {}),
   };
 }

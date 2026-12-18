@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { BoardContextNotFoundError } from "@/lib/board-context";
 import {
   canDeleteDeckComment,
   createDeckCommentSchema,
@@ -7,28 +8,44 @@ import {
   deleteDeckCommentSchema,
   serializeDeckComment,
 } from "@/lib/comments";
+import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id: entryId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request);
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
+
     const entry = await prisma.entry.findUnique({
       where: { id: entryId },
-      select: { id: true },
+      select: { id: true, boardId: true, seasonId: true },
     });
 
-    if (!entry) {
+    if (
+      !entry ||
+      (scope &&
+        (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))
+    ) {
       return NextResponse.json({ error: "Deck entry not found." }, { status: 404 });
     }
 
+    const targetBoardId = scope?.boardId ?? entry.boardId ?? undefined;
     const [rows, isAdmin] = await Promise.all([
       prisma.deckComment.findMany({
-        where: { entryId },
+        where: {
+          entryId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
         include: {
           author: {
             select: {
@@ -40,13 +57,19 @@ export async function GET(
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
-      isAdminAuthenticated(),
+      isAdminAuthenticated(targetBoardId),
     ]);
 
-    return NextResponse.json({
-      comments: rows.map((row) => serializeDeckComment(row, { isAdmin })),
-    });
+    return NextResponse.json(
+      {
+        comments: rows.map((row) => serializeDeckComment(row, { isAdmin })),
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("GET /api/entries/[id]/comments failed:", err);
     return NextResponse.json(
       { error: "Could not load table talk for this deck." },
@@ -61,6 +84,10 @@ export async function POST(
 ) {
   try {
     const { id: entryId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
 
     let body: unknown;
     try {
@@ -77,7 +104,29 @@ export async function POST(
       );
     }
 
-    const { actorId, kind, isAnonymous, content } = parsed.data;
+    const { actorId: claimedActorId, kind, isAnonymous, content } = parsed.data;
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before posting Table Talk.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const [entry, actor] = await Promise.all([
       prisma.entry.findUnique({
@@ -86,18 +135,22 @@ export async function POST(
       }),
       prisma.member.findUnique({
         where: { id: actorId },
-        select: { id: true, name: true, color: true },
+        select: { id: true, boardId: true, name: true, color: true },
       }),
     ]);
 
-    if (!entry) {
+    if (
+      !entry ||
+      (scope &&
+        (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))
+    ) {
       return NextResponse.json({ error: "Deck entry not found." }, { status: 404 });
     }
 
-    if (!actor) {
+    if (!actor || (scope && actor.boardId && actor.boardId !== scope.boardId)) {
       return NextResponse.json(
-        { error: "Your guest badge could not be found. Pick your name again." },
-        { status: 400 }
+        { error: "Your player badge could not be found on this board." },
+        { status: 403 }
       );
     }
 
@@ -107,6 +160,7 @@ export async function POST(
         entryId,
         authorId: actor.id,
         content,
+        ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
         createdAt: { gte: duplicateCutoff },
       },
       select: { id: true },
@@ -122,8 +176,12 @@ export async function POST(
     // Intentionally do NOT write a VoteEvent so anonymous (or casual) comments never leak activity
     const created = await prisma.deckComment.create({
       data: {
-        ...(entry.boardId ? { boardId: entry.boardId } : {}),
-        ...(entry.seasonId ? { seasonId: entry.seasonId } : {}),
+        ...(scope?.boardId ?? entry.boardId
+          ? { boardId: scope?.boardId ?? entry.boardId }
+          : {}),
+        ...(scope?.seasonId ?? entry.seasonId
+          ? { seasonId: scope?.seasonId ?? entry.seasonId }
+          : {}),
         entryId,
         authorId: actor.id,
         kind,
@@ -146,6 +204,9 @@ export async function POST(
       { status: 201 }
     );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("POST /api/entries/[id]/comments failed:", err);
     return NextResponse.json(
       { error: "Could not save your table talk note. Please retry." },
@@ -160,6 +221,7 @@ export async function DELETE(
 ) {
   try {
     const { id: entryId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
 
     let body: unknown;
     try {
@@ -176,26 +238,46 @@ export async function DELETE(
       );
     }
 
-    const { commentId, actorId } = parsed.data;
+    const { commentId, actorId: claimedActorId } = parsed.data;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
-    const [existing, isAdmin] = await Promise.all([
-      prisma.deckComment.findUnique({ where: { id: commentId } }),
-      isAdminAuthenticated(),
+    const existing = await prisma.deckComment.findUnique({ where: { id: commentId } });
+    if (
+      !existing ||
+      existing.entryId !== entryId ||
+      (scope &&
+        (existing.boardId !== scope.boardId || existing.seasonId !== scope.seasonId))
+    ) {
+      return NextResponse.json({ error: "Comment not found." }, { status: 404 });
+    }
+
+    const targetBoardId = scope?.boardId ?? existing.boardId ?? undefined;
+    const [isAdmin, sessionMemberId] = await Promise.all([
+      isAdminAuthenticated(targetBoardId),
+      targetBoardId ? getPlayerSession(targetBoardId, request) : Promise.resolve(null),
     ]);
 
-    if (!existing || existing.entryId !== entryId) {
-      return NextResponse.json({ error: "Comment not found." }, { status: 404 });
+    // Safety moderation by host/admin is permitted in every state; player deletes obey write access
+    if (!isAdmin) {
+      const writeError = enforceBoardWriteAccess(ctx);
+      if (writeError) return writeError;
+      if (claimedActorId && claimedActorId !== sessionMemberId) {
+        return NextResponse.json(
+          { error: "FORBIDDEN_ACTOR_MISMATCH" },
+          { status: 403 }
+        );
+      }
     }
 
     if (
       !canDeleteDeckComment({
         commentAuthorId: existing.authorId,
-        actorId,
+        actorId: sessionMemberId,
         isAdmin,
       })
     ) {
       return NextResponse.json(
-        { error: "Only the author or the Committee may delete this note." },
+        { error: "Only the author or the board host may delete this note." },
         { status: 403 }
       );
     }
@@ -203,6 +285,9 @@ export async function DELETE(
     await prisma.deckComment.delete({ where: { id: commentId } });
     return NextResponse.json({ deleted: true, id: commentId });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("DELETE /api/entries/[id]/comments failed:", err);
     return NextResponse.json(
       { error: "Unable to delete comment." },

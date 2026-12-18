@@ -81,6 +81,9 @@ export function CardInspectModal({
   const {
     actorId,
     actor,
+    canWrite,
+    isSeasonClosed,
+    buildApiUrl,
     openProfilePicker,
     addToast,
     refreshBootstrap,
@@ -163,7 +166,7 @@ export function CardInspectModal({
     const load = async () => {
       try {
         const res = await fetch(
-          `/api/entries/${encodeURIComponent(entryId)}/comments`,
+          buildApiUrl(`/api/entries/${encodeURIComponent(entryId)}/comments`),
           { cache: "no-store" }
         );
         if (seq !== fetchSeqRef.current) return;
@@ -188,7 +191,7 @@ export function CardInspectModal({
     };
 
     void load();
-  }, [entryId, setEntryCommentCount]);
+  }, [entryId, buildApiUrl, setEntryCommentCount]);
 
   useEffect(() => {
     if (!entryId || !focusComments) return;
@@ -257,12 +260,11 @@ export function CardInspectModal({
       setSubmitError(null);
       try {
         const res = await fetch(
-          `/api/entries/${encodeURIComponent(targetEntryId)}/comments`,
+          buildApiUrl(`/api/entries/${encodeURIComponent(targetEntryId)}/comments`),
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              actorId: resolvedActorId,
               kind,
               isAnonymous,
               content: trimmed,
@@ -273,10 +275,13 @@ export function CardInspectModal({
         const json = (await res.json()) as {
           comment?: DeckCommentDTO;
           error?: string;
+          message?: string;
         };
 
         if (!res.ok || !json.comment) {
-          setSubmitError(json.error || "Could not post your note. Please retry.");
+          setSubmitError(
+            json.message || json.error || "Could not post your note. Please retry."
+          );
           return;
         }
 
@@ -315,7 +320,7 @@ export function CardInspectModal({
         setSubmitting(false);
       }
     },
-    [activeFilter, addToast, refreshBootstrap, setEntryCommentCount]
+    [activeFilter, addToast, buildApiUrl, refreshBootstrap, setEntryCommentCount]
   );
 
   const handleComposerSubmit = (e: React.FormEvent) => {
@@ -354,13 +359,12 @@ export function CardInspectModal({
     setDeletingId(comment.id);
     try {
       const res = await fetch(
-        `/api/entries/${encodeURIComponent(comment.entryId)}/comments`,
+        buildApiUrl(`/api/entries/${encodeURIComponent(comment.entryId)}/comments`),
         {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             commentId: comment.id,
-            actorId,
           }),
         }
       );
@@ -852,6 +856,13 @@ export function CardInspectModal({
               </div>
 
               {/* Composer */}
+              {!canWrite ? (
+                <div className="table-talk-empty" style={{ marginTop: 12 }}>
+                  {isSeasonClosed
+                    ? "This season is closed and crowned — Table Talk is archived read-only."
+                    : "This board is currently read-only — posting Table Talk is disabled."}
+                </div>
+              ) : (
               <form
                 onSubmit={handleComposerSubmit}
                 className="table-talk-composer"
@@ -946,7 +957,7 @@ export function CardInspectModal({
                           marginTop: 2,
                         }}
                       >
-                        Hides your name from the table. Admins can still audit.
+                        Hides your name from the table. Hosts can see your name.
                       </span>
                     </span>
                   </button>
@@ -980,6 +991,7 @@ export function CardInspectModal({
                   </div>
                 </div>
               </form>
+              )}
             </section>
           </motion.div>
         </motion.div>

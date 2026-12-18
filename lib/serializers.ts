@@ -70,6 +70,8 @@ export function serializeAward(a: SerializableAward): AwardDTO {
     title: a.title,
     citation: a.citation,
     sortOrder: a.sortOrder,
+    ...(a.templateKey !== undefined ? { templateKey: a.templateKey } : {}),
+    ...(a.artKey !== undefined ? { artKey: a.artKey } : {}),
     createdAt: a.createdAt.toISOString(),
   };
 }

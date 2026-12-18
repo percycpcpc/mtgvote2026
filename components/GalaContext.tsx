@@ -15,6 +15,7 @@ import type {
   EntryDTO,
   MemberDTO,
   OverallStandingDTO,
+  WriteAccessDTO,
 } from "@/lib/types";
 import { SnowTinselCanvas } from "./SnowTinselCanvas";
 import { ToastStack, type ToastItem, type ToastKind } from "./ToastStack";
@@ -32,13 +33,41 @@ export interface InspectEntryOptions {
   focusComments?: boolean;
 }
 
+export interface BoardRoutes {
+  isMultiTenant: boolean;
+  lobby: string;
+  award: (awardId: string) => string;
+  ceremony: string;
+  hall: string;
+  season: (seasonNumber: number) => string;
+  admin: string;
+}
+
 interface GalaContextValue {
   bootstrap: BootstrapResponse | null;
   loading: boolean;
+  boardNotFound: boolean;
+  boardSlug: string | null;
+  seasonNumber: number | null;
+  routes: BoardRoutes;
+  buildApiUrl: (path: string, extraParams?: Record<string, string>) => string;
   actorId: string | null;
   actor: MemberDTO | null;
+  claimedMemberIds: string[];
+  writeAccess: WriteAccessDTO | null;
+  canWrite: boolean;
+  isSeasonClosed: boolean;
+  legacyCandidate: MemberDTO | null;
+  confirmLegacyClaim: () => Promise<void>;
+  dismissLegacyClaim: () => void;
+  claimingLegacy: boolean;
   setActorId: (id: string | null) => void;
-  refreshBootstrap: (overrideViewerId?: string | null) => Promise<void>;
+  claimMemberSeat: (member: MemberDTO) => Promise<{ ok: boolean; error?: string }>;
+  createAndJoinMember: (
+    name: string
+  ) => Promise<{ ok: boolean; member?: MemberDTO; existingMember?: MemberDTO; error?: string }>;
+  signOutPlayer: () => Promise<void>;
+  refreshBootstrap: () => Promise<void>;
   addToast: (message: string, kind?: ToastKind, title?: string) => void;
   openProfilePicker: (prompt?: ProfilePickerPrompt) => void;
   openNominateModal: (onSuccess?: (entry: EntryDTO) => void) => void;
@@ -50,11 +79,27 @@ interface GalaContextValue {
 
 const GalaContext = createContext<GalaContextValue | null>(null);
 
-export function GalaProvider({ children }: { children: React.ReactNode }) {
+export function GalaProvider({
+  children,
+  boardSlug,
+  seasonNumber,
+}: {
+  children: React.ReactNode;
+  boardSlug?: string | null;
+  seasonNumber?: number | null;
+}) {
+  const normalizedSlug = boardSlug?.trim().toLowerCase() || null;
+  const normalizedSeason =
+    typeof seasonNumber === "number" && Number.isInteger(seasonNumber) && seasonNumber >= 1
+      ? seasonNumber
+      : null;
+
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [actorId, setActorIdState] = useState<string | null>(null);
-  const [actorHydrated, setActorHydrated] = useState(false);
+  const [boardNotFound, setBoardNotFound] = useState(false);
+  const [localActorOverride, setLocalActorOverride] = useState<string | null>(null);
+  const [legacyMemberId, setLegacyMemberId] = useState<string | null>(null);
+  const [claimingLegacy, setClaimingLegacy] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
@@ -69,20 +114,32 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     Record<string, number>
   >({});
 
-  const actorIdRef = useRef<string | null>(null);
-  actorIdRef.current = actorId;
-
-  // Hydrate player selection from localStorage (never auto-opens picker)
+  // Inspect legacy localStorage actor only to offer a smooth one-time migration prompt
   useEffect(() => {
     try {
-      const savedActor = window.localStorage.getItem(ACTOR_STORAGE_KEY);
-      if (savedActor) setActorIdState(savedActor);
+      const saved = window.localStorage.getItem(ACTOR_STORAGE_KEY);
+      if (saved) setLegacyMemberId(saved);
     } catch {
       // ignore storage errors
-    } finally {
-      setActorHydrated(true);
     }
   }, []);
+
+  const buildApiUrl = useCallback(
+    (path: string, extraParams?: Record<string, string>) => {
+      const params = new URLSearchParams();
+      if (normalizedSlug) params.set("board", normalizedSlug);
+      if (normalizedSeason) params.set("season", String(normalizedSeason));
+      if (extraParams) {
+        for (const [k, v] of Object.entries(extraParams)) {
+          if (v !== undefined && v !== "") params.set(k, v);
+        }
+      }
+      const qs = params.toString();
+      if (!qs) return path;
+      return path.includes("?") ? `${path}&${qs}` : `${path}?${qs}`;
+    },
+    [normalizedSlug, normalizedSeason]
+  );
 
   const addToast = useCallback(
     (message: string, kind: ToastKind = "info", title?: string) => {
@@ -99,25 +156,29 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const refreshBootstrap = useCallback(async (overrideViewerId?: string | null) => {
-    const vid =
-      overrideViewerId !== undefined ? overrideViewerId : actorIdRef.current;
+  const refreshBootstrap = useCallback(async () => {
     try {
-      const url = vid
-        ? `/api/bootstrap?viewerId=${encodeURIComponent(vid)}`
-        : "/api/bootstrap";
+      const url = buildApiUrl("/api/bootstrap");
       const res = await fetch(url, { cache: "no-store" });
+      if (res.status === 404) {
+        setBoardNotFound(true);
+        setBootstrap(null);
+        return;
+      }
       if (!res.ok) return;
       const data = (await res.json()) as BootstrapResponse;
+      setBoardNotFound(false);
       setBootstrap(data);
       setCommentCountOverrides({});
-
-      if (vid && data.members.length > 0 && !data.members.some((m) => m.id === vid)) {
-        setActorIdState(null);
-        try {
-          window.localStorage.removeItem(ACTOR_STORAGE_KEY);
-        } catch {
-          // ignore
+      if (data.viewerMemberId !== undefined) {
+        setLocalActorOverride(data.viewerMemberId ?? null);
+        if (data.viewerMemberId) {
+          setLegacyMemberId(null);
+          try {
+            window.localStorage.removeItem(ACTOR_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
         }
       }
     } catch (err) {
@@ -125,39 +186,224 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [buildApiUrl]);
 
   useEffect(() => {
-    if (!actorHydrated) return;
-    void refreshBootstrap(actorId);
-  }, [actorHydrated, actorId, refreshBootstrap]);
+    setLoading(true);
+    setBoardNotFound(false);
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
 
+  const writeAccess = bootstrap?.writeAccess ?? null;
+  const isSeasonClosed = bootstrap?.season?.status === "CLOSED";
+  const canWrite = writeAccess ? writeAccess.canWrite : true;
+
+  // Poll only while season is open and writable (stops automatically on closed or lapsed boards)
   useEffect(() => {
-    if (!actorHydrated) return;
+    if (boardNotFound || isSeasonClosed || (writeAccess && !writeAccess.canWrite)) {
+      return;
+    }
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         void refreshBootstrap();
       }
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [actorHydrated, refreshBootstrap]);
+  }, [boardNotFound, isSeasonClosed, writeAccess, refreshBootstrap]);
+
+  const actorId =
+    bootstrap?.viewerMemberId !== undefined
+      ? bootstrap.viewerMemberId
+      : localActorOverride;
+
+  const actorIdRef = useRef<string | null>(null);
+  actorIdRef.current = actorId;
+
+  const actor = useMemo(() => {
+    if (!actorId || !bootstrap) return null;
+    return bootstrap.members.find((m) => m.id === actorId) ?? null;
+  }, [actorId, bootstrap]);
+
+  const effectiveBoardSlug = normalizedSlug ?? bootstrap?.board?.slug ?? "2026-jankies";
+
+  const claimedMemberIds = useMemo(
+    () => bootstrap?.claimedMemberIds ?? [],
+    [bootstrap?.claimedMemberIds]
+  );
+
+  // Smooth one-time migration candidate for existing users with legacy localStorage actor
+  const legacyCandidate = useMemo(() => {
+    if (actorId || !legacyMemberId || !bootstrap) return null;
+    if (bootstrap.board && bootstrap.board.joinMode !== "open_claim") return null;
+    if (bootstrap.writeAccess && !bootstrap.writeAccess.canWrite) return null;
+    if (claimedMemberIds.includes(legacyMemberId)) return null;
+    return bootstrap.members.find((m) => m.id === legacyMemberId) ?? null;
+  }, [actorId, legacyMemberId, bootstrap, claimedMemberIds]);
+
+  const dismissLegacyClaim = useCallback(() => {
+    setLegacyMemberId(null);
+    try {
+      window.localStorage.removeItem(ACTOR_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const confirmLegacyClaim = useCallback(async () => {
+    if (!legacyCandidate) return;
+    setClaimingLegacy(true);
+    try {
+      const res = await fetch(
+        `/api/b/${encodeURIComponent(effectiveBoardSlug)}/claim-legacy`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberId: legacyCandidate.id }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        member?: MemberDTO;
+      };
+      if (!res.ok) {
+        addToast(
+          json.message || json.error || "Could not confirm your player seat.",
+          "error"
+        );
+        return;
+      }
+      dismissLegacyClaim();
+      setLocalActorOverride(legacyCandidate.id);
+      await refreshBootstrap();
+      addToast(
+        `Welcome back, ${legacyCandidate.name}! Your player session is now secured.`,
+        "success",
+        "Player Confirmed"
+      );
+    } catch {
+      addToast("Connection hiccup — please try confirming again.", "error");
+    } finally {
+      setClaimingLegacy(false);
+    }
+  }, [
+    legacyCandidate,
+    effectiveBoardSlug,
+    addToast,
+    dismissLegacyClaim,
+    refreshBootstrap,
+  ]);
+
+  const claimMemberSeat = useCallback(
+    async (member: MemberDTO): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/b/${encodeURIComponent(effectiveBoardSlug)}/join`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ memberId: member.id }),
+          }
+        );
+        const json = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          message?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: json.message || json.error || "Unable to claim that player seat.",
+          };
+        }
+        dismissLegacyClaim();
+        setLocalActorOverride(member.id);
+        setProfilePickerOpen(false);
+        setPickerPrompt(null);
+        await refreshBootstrap();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Connection hiccup — please try again." };
+      }
+    },
+    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap]
+  );
+
+  const createAndJoinMember = useCallback(
+    async (
+      name: string
+    ): Promise<{
+      ok: boolean;
+      member?: MemberDTO;
+      existingMember?: MemberDTO;
+      error?: string;
+    }> => {
+      try {
+        const res = await fetch(
+          `/api/b/${encodeURIComponent(effectiveBoardSlug)}/join`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+          }
+        );
+        const json = (await res.json().catch(() => ({}))) as {
+          member?: MemberDTO;
+          existingMember?: MemberDTO;
+          error?: string;
+          message?: string;
+        };
+        if (res.status === 409 && json.existingMember) {
+          return {
+            ok: false,
+            existingMember: json.existingMember,
+            error: json.message || json.error,
+          };
+        }
+        if (!res.ok || !json.member) {
+          return {
+            ok: false,
+            error: json.message || json.error || "Unable to add your name to the roster.",
+          };
+        }
+        dismissLegacyClaim();
+        setLocalActorOverride(json.member.id);
+        setProfilePickerOpen(false);
+        setPickerPrompt(null);
+        await refreshBootstrap();
+        return { ok: true, member: json.member };
+      } catch {
+        return { ok: false, error: "Connection hiccup — please try again." };
+      }
+    },
+    [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap]
+  );
+
+  const signOutPlayer = useCallback(async () => {
+    try {
+      await fetch(`/api/b/${encodeURIComponent(effectiveBoardSlug)}/logout`, {
+        method: "POST",
+      });
+    } finally {
+      setLocalActorOverride(null);
+      dismissLegacyClaim();
+      setProfilePickerOpen(false);
+      await refreshBootstrap();
+      addToast("Signed out of player session.", "info");
+    }
+  }, [effectiveBoardSlug, dismissLegacyClaim, refreshBootstrap, addToast]);
 
   const setActorId = useCallback(
     (id: string | null) => {
-      setActorIdState(id);
-      try {
-        if (id) window.localStorage.setItem(ACTOR_STORAGE_KEY, id);
-        else window.localStorage.removeItem(ACTOR_STORAGE_KEY);
-      } catch {
-        // ignore
+      if (!id) {
+        void signOutPlayer();
+        return;
       }
-      if (id) {
-        setProfilePickerOpen(false);
-        setPickerPrompt(null);
+      const member = bootstrap?.members.find((m) => m.id === id);
+      if (member) {
+        void claimMemberSeat(member);
       }
-      void refreshBootstrap(id);
     },
-    [refreshBootstrap]
+    [bootstrap?.members, claimMemberSeat, signOutPlayer]
   );
 
   const openProfilePicker = useCallback((prompt?: ProfilePickerPrompt) => {
@@ -172,10 +418,19 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
 
   const openNominateModal = useCallback(
     (onSuccess?: (entry: EntryDTO) => void) => {
+      if (!canWrite) {
+        addToast(
+          isSeasonClosed
+            ? "This season is closed and crowned."
+            : "This board is currently in read-only mode.",
+          "info"
+        );
+        return;
+      }
       if (!actorIdRef.current) {
         openProfilePicker({
           title: "Who's nominating this deck?",
-          subtitle: "Pick your name so we know who threw this deck under the bus.",
+          subtitle: "Claim your player badge so we know who threw this deck under the bus.",
           onSuccess: () => {
             nominateCallbackRef.current = onSuccess;
             setNominateOpen(true);
@@ -186,7 +441,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
       nominateCallbackRef.current = onSuccess;
       setNominateOpen(true);
     },
-    [openProfilePicker]
+    [canWrite, isSeasonClosed, addToast, openProfilePicker]
   );
 
   const inspectEntry = useCallback(
@@ -244,11 +499,6 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     return latest;
   }, [inspectedEntry, bootstrap?.entries, commentCountOverrides]);
 
-  const actor = useMemo(() => {
-    if (!actorId || !bootstrap) return null;
-    return bootstrap.members.find((m) => m.id === actorId) ?? null;
-  }, [actorId, bootstrap]);
-
   const getOverallForEntry = useCallback(
     (entryId: string): OverallStandingDTO | null => {
       if (!bootstrap) return null;
@@ -257,13 +507,56 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     [bootstrap]
   );
 
+  const routes = useMemo<BoardRoutes>(() => {
+    if (!normalizedSlug) {
+      const defaultSlug = bootstrap?.board?.slug ?? "2026-jankies";
+      return {
+        isMultiTenant: false,
+        lobby: "/",
+        award: (id: string) => `/awards/${encodeURIComponent(id)}`,
+        ceremony: "/ceremony",
+        hall: "/hall",
+        season: (num: number) => `/b/${encodeURIComponent(defaultSlug)}/s/${num}`,
+        admin: "/admin",
+      };
+    }
+
+    const activeSeasonNum = normalizedSeason ?? bootstrap?.season?.number ?? 1;
+    const base = `/b/${encodeURIComponent(normalizedSlug)}`;
+    return {
+      isMultiTenant: true,
+      lobby: normalizedSeason ? `${base}/s/${normalizedSeason}` : base,
+      award: (id: string) => `${base}/s/${activeSeasonNum}/awards/${encodeURIComponent(id)}`,
+      ceremony: `${base}/s/${activeSeasonNum}/ceremony`,
+      hall: `${base}/hall`,
+      season: (num: number) => `${base}/s/${num}`,
+      admin: "/host",
+    };
+  }, [normalizedSlug, normalizedSeason, bootstrap?.board?.slug, bootstrap?.season?.number]);
+
   const value = useMemo<GalaContextValue>(
     () => ({
       bootstrap,
       loading,
+      boardNotFound,
+      boardSlug: normalizedSlug,
+      seasonNumber: normalizedSeason,
+      routes,
+      buildApiUrl,
       actorId,
       actor,
+      claimedMemberIds,
+      writeAccess,
+      canWrite,
+      isSeasonClosed,
+      legacyCandidate,
+      confirmLegacyClaim,
+      dismissLegacyClaim,
+      claimingLegacy,
       setActorId,
+      claimMemberSeat,
+      createAndJoinMember,
+      signOutPlayer,
       refreshBootstrap,
       addToast,
       openProfilePicker,
@@ -276,9 +569,25 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
     [
       bootstrap,
       loading,
+      boardNotFound,
+      normalizedSlug,
+      normalizedSeason,
+      routes,
+      buildApiUrl,
       actorId,
       actor,
+      claimedMemberIds,
+      writeAccess,
+      canWrite,
+      isSeasonClosed,
+      legacyCandidate,
+      confirmLegacyClaim,
+      dismissLegacyClaim,
+      claimingLegacy,
       setActorId,
+      claimMemberSeat,
+      createAndJoinMember,
+      signOutPlayer,
       refreshBootstrap,
       addToast,
       openProfilePicker,
@@ -299,30 +608,41 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
         open={profilePickerOpen}
         members={bootstrap?.members ?? []}
         currentActorId={actorId}
+        claimedMemberIds={claimedMemberIds}
+        canWrite={canWrite}
         title={pickerPrompt?.title}
         subtitle={pickerPrompt?.subtitle}
-        onSelect={(member) => {
+        onClaimMember={async (member) => {
+          const res = await claimMemberSeat(member);
+          if (!res.ok) return res;
           const cb = pickerCallbackRef.current;
           pickerCallbackRef.current = undefined;
-          setActorId(member.id);
           if (cb) {
             cb(member);
           } else {
-            addToast(`Locked in as ${member.name}. Time to roast some decks.`, "success", "Player Ready");
+            addToast(
+              `Locked in as ${member.name}. Time to roast some decks.`,
+              "success",
+              "Player Ready"
+            );
           }
+          return { ok: true };
         }}
-        onCreated={async (member) => {
-          const cb = pickerCallbackRef.current;
-          pickerCallbackRef.current = undefined;
-          await refreshBootstrap(member.id);
-          setActorId(member.id);
-          addToast(
-            `${member.name} joined the pod roster.`,
-            "success",
-            "New Player Added"
-          );
-          cb?.(member);
+        onCreateMember={async (name) => {
+          const res = await createAndJoinMember(name);
+          if (res.ok && res.member) {
+            const cb = pickerCallbackRef.current;
+            pickerCallbackRef.current = undefined;
+            addToast(
+              `${res.member.name} joined the pod roster.`,
+              "success",
+              "New Player Added"
+            );
+            cb?.(res.member);
+          }
+          return res;
         }}
+        onSignOut={actorId ? () => void signOutPlayer() : undefined}
         onClose={() => {
           pickerCallbackRef.current = undefined;
           setPickerPrompt(null);
@@ -333,6 +653,7 @@ export function GalaProvider({ children }: { children: React.ReactNode }) {
         open={nominateOpen}
         actorId={actorId}
         members={bootstrap?.members ?? []}
+        apiUrl={buildApiUrl("/api/entries")}
         onClose={() => setNominateOpen(false)}
         onNominated={async (entry) => {
           setNominateOpen(false);

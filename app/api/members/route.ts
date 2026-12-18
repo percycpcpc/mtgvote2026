@@ -1,29 +1,43 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getDefaultScope } from "@/lib/board-context";
+import { BoardContextNotFoundError } from "@/lib/board-context";
+import {
+  PLAYER_COOKIE_NAME,
+  buildPlayerCookieOptions,
+  createPlayerSession,
+} from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
 import { pickNextPaletteColor } from "@/lib/scoring";
 import { serializeMember } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
+const MAX_ACTIVE_MEMBERS = 100;
+
 const createMemberSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(1, "Please enter your name for the VIP guest list.")
-    .max(40, "Guest names must be 40 characters or fewer."),
+    .min(1, "Please enter your name for the roster.")
+    .max(40, "Player names must be 40 characters or fewer."),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const scope = await getDefaultScope();
+    const ctx = await resolveRequestBoardSeason(request);
     const members = await prisma.member.findMany({
-      where: scope ? { boardId: scope.boardId } : undefined,
+      where: ctx ? { boardId: ctx.board.id, retiredAt: null } : { retiredAt: null },
       orderBy: { createdAt: "asc" },
     });
     return NextResponse.json({ members: members.map(serializeMember) });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("GET /api/members failed:", err);
     return NextResponse.json({ error: "Could not load guest list." }, { status: 500 });
   }
@@ -31,6 +45,18 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
+    if (ctx && ctx.board.joinMode === "verified") {
+      return NextResponse.json(
+        { error: "INVITE_REQUIRED", message: "This board requires an invite link to join." },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const parsed = createMemberSchema.safeParse(body);
     if (!parsed.success) {
@@ -41,29 +67,42 @@ export async function POST(request: NextRequest) {
     }
 
     const { name } = parsed.data;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const existing = await prisma.member.findFirst({
-      where: { name: { equals: name, mode: "insensitive" } },
+      where: {
+        ...(scope ? { boardId: scope.boardId } : {}),
+        name: { equals: name, mode: "insensitive" },
+      },
     });
     if (existing) {
       return NextResponse.json(
         {
-          error: `"${existing.name}" is already on the guest list. Pick their badge instead!`,
+          error: `"${existing.name}" is already on the roster. Claim their badge instead!`,
           existingMember: serializeMember(existing),
         },
         { status: 409 }
       );
     }
 
-    const scope = await getDefaultScope();
     const allMembers = await prisma.member.findMany({
       where: scope ? { boardId: scope.boardId } : undefined,
-      select: { color: true },
+      select: { color: true, retiredAt: true },
     });
+    const activeCount = allMembers.filter((m) => !m.retiredAt).length;
+    if (activeCount >= MAX_ACTIVE_MEMBERS) {
+      return NextResponse.json(
+        {
+          error: `This board has reached the ${MAX_ACTIVE_MEMBERS} active player cap. Ask your host to retire inactive players.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const color = pickNextPaletteColor(allMembers.map((m) => m.color));
 
-    const created = await prisma.$transaction(async (tx) => {
-      const member = await tx.member.create({
+    const { member, playerSession } = await prisma.$transaction(async (tx) => {
+      const createdMember = await tx.member.create({
         data: {
           ...(scope ? { boardId: scope.boardId } : {}),
           name,
@@ -77,33 +116,52 @@ export async function POST(request: NextRequest) {
             boardId_seasonId_memberId: {
               boardId: scope.boardId,
               seasonId: scope.seasonId,
-              memberId: member.id,
+              memberId: createdMember.id,
             },
           },
           update: {
-            displayName: member.name,
-            color: member.color,
+            displayName: createdMember.name,
+            color: createdMember.color,
             status: "active",
           },
           create: {
             boardId: scope.boardId,
             seasonId: scope.seasonId,
-            memberId: member.id,
-            displayName: member.name,
-            color: member.color,
+            memberId: createdMember.id,
+            displayName: createdMember.name,
+            color: createdMember.color,
             status: "active",
           },
         });
       }
 
-      return member;
+      const sess = scope
+        ? await createPlayerSession({
+            boardId: scope.boardId,
+            memberId: createdMember.id,
+            tx,
+          })
+        : null;
+
+      return { member: createdMember, playerSession: sess };
     });
 
-    return NextResponse.json({ member: serializeMember(created) }, { status: 201 });
+    const res = NextResponse.json({ member: serializeMember(member) }, { status: 201 });
+    if (playerSession) {
+      res.cookies.set(
+        PLAYER_COOKIE_NAME,
+        playerSession.rawToken,
+        buildPlayerCookieOptions(playerSession.expiresAt)
+      );
+    }
+    return res;
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("POST /api/members failed:", err);
     return NextResponse.json(
-      { error: "Unable to add guest to the velvet rope list." },
+      { error: "Unable to add player to the roster." },
       { status: 500 }
     );
   }

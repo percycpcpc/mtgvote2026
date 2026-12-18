@@ -5,54 +5,75 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useGala } from "./GalaContext";
 
-const NAV_ITEMS = [
-  {
-    href: "/",
-    label: "Awards",
-    match: (p: string) => p === "/" || p.startsWith("/awards/"),
-    desktopOnly: false,
-  },
-  {
-    href: "/ceremony",
-    label: "Standings",
-    match: (p: string) => p.startsWith("/ceremony"),
-    desktopOnly: false,
-  },
-  {
-    href: "/hall",
-    label: "Hall of Jank",
-    match: (p: string) => p.startsWith("/hall"),
-    desktopOnly: false,
-  },
-  {
-    href: "/admin",
-    label: "Vault",
-    match: (p: string) => p.startsWith("/admin"),
-    desktopOnly: true,
-  },
-];
-
 export function GalaHeader() {
   const pathname = usePathname();
-  const { bootstrap, actor, openProfilePicker } = useGala();
+  const { bootstrap, actor, openProfilePicker, routes } = useGala();
 
   const totalAwards = bootstrap?.awards.length || 11;
   const votedCount = bootstrap?.viewerVotedAwardIds.length || 0;
-  const isAwardRoute = pathname.startsWith("/awards/");
+  const isAwardRoute =
+    pathname.startsWith("/awards/") || /\/awards\/[^/]+/.test(pathname);
+
+  const navItems = [
+    {
+      href: routes.lobby,
+      label: "Awards",
+      match: (p: string) =>
+        routes.isMultiTenant
+          ? p === routes.lobby ||
+            (p.startsWith(`/b/${bootstrap?.board?.slug ?? ""}`) &&
+              !p.includes("/ceremony") &&
+              !p.includes("/hall") &&
+              !p.includes("/join"))
+          : p === "/" || p.startsWith("/awards/"),
+      desktopOnly: false,
+    },
+    {
+      href: routes.ceremony,
+      label: "Standings",
+      match: (p: string) => p.includes("/ceremony"),
+      desktopOnly: false,
+    },
+    {
+      href: routes.hall,
+      label: routes.isMultiTenant ? "Hall of Fame" : "Hall of Jank",
+      match: (p: string) => p.endsWith("/hall") || p.startsWith("/hall"),
+      desktopOnly: false,
+    },
+    {
+      href: routes.admin,
+      label: routes.isMultiTenant ? "Host" : "Vault",
+      match: (p: string) =>
+        routes.isMultiTenant ? p.startsWith("/host") : p.startsWith("/admin"),
+      desktopOnly: true,
+    },
+  ];
+
+  const brandEdition = routes.isMultiTenant
+    ? (bootstrap?.board?.name ?? "COMMANDER POD").toUpperCase()
+    : "2026 AWARDS";
 
   return (
     <header className="bb-header" data-route={isAwardRoute ? "award" : "default"}>
       <div className="bb-container bb-header-inner">
-        <Link href="/" className="bb-brand" aria-label="The 2026 Jankies Home">
+        <Link
+          href={routes.lobby}
+          className="bb-brand"
+          aria-label={
+            routes.isMultiTenant
+              ? `${bootstrap?.board?.name ?? "Jankies"} Home`
+              : "The 2026 Jankies Home"
+          }
+        >
           <span className="bb-brand-die" aria-hidden="true">
             ⚄
           </span>
           <span className="bb-brand-label">Jankies</span>
-          <span className="bb-brand-edition">2026 AWARDS</span>
+          <span className="bb-brand-edition">{brandEdition}</span>
         </Link>
 
         <nav className="bb-nav-links" aria-label="Main Navigation">
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}

@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getDefaultScope } from "@/lib/board-context";
+import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
 import { resolveCommanderByName } from "@/lib/scryfall";
 import { getEntryInclude, serializeEntry } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
+const MAX_SEASON_DECKS = 250;
+
 const createEntrySchema = z.object({
-  actorId: z.string().uuid("Valid voter profile required."),
+  actorId: z.string().uuid("Invalid voter profile ID.").optional(),
   scryfallName: z
     .string()
     .trim()
@@ -29,9 +36,10 @@ const createEntrySchema = z.object({
     .default(""),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const scope = await getDefaultScope();
+    const ctx = await resolveRequestBoardSeason(request);
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
     const entries = await prisma.entry.findMany({
       where: scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : undefined,
       include: getEntryInclude(scope ?? undefined),
@@ -39,6 +47,9 @@ export async function GET() {
     });
     return NextResponse.json({ entries: entries.map(serializeEntry) });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("GET /api/entries failed:", err);
     return NextResponse.json({ error: "Could not load entries." }, { status: 500 });
   }
@@ -46,6 +57,11 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
     const body = await request.json();
     const parsed = createEntrySchema.safeParse(body);
     if (!parsed.success) {
@@ -55,23 +71,60 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { actorId, scryfallName, ownerId, deckName, tagline } = parsed.data;
+    const { actorId: claimedActorId, scryfallName, ownerId, deckName, tagline } =
+      parsed.data;
 
-    const [actor, owner] = await Promise.all([
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before nominating a deck.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
+
+    const [actor, owner, seasonEntryCount] = await Promise.all([
       prisma.member.findUnique({ where: { id: actorId } }),
       prisma.member.findUnique({ where: { id: ownerId } }),
+      scope
+        ? prisma.entry.count({
+            where: { boardId: scope.boardId, seasonId: scope.seasonId },
+          })
+        : Promise.resolve(0),
     ]);
 
-    if (!actor) {
+    if (!actor || (scope && actor.boardId && actor.boardId !== scope.boardId)) {
       return NextResponse.json(
-        { error: "Your guest badge could not be found. Pick your name again." },
+        { error: "Your player badge could not be found on this board." },
+        { status: 403 }
+      );
+    }
+    if (!owner || (scope && owner.boardId && owner.boardId !== scope.boardId)) {
+      return NextResponse.json(
+        { error: "The selected deck pilot is not on this board's roster." },
         { status: 400 }
       );
     }
-    if (!owner) {
+    if (scope && seasonEntryCount >= MAX_SEASON_DECKS) {
       return NextResponse.json(
-        { error: "The selected deck pilot is not on the guest list." },
-        { status: 400 }
+        {
+          error: `This season has reached the ${MAX_SEASON_DECKS}-deck cap. Remove an entry or start a new season.`,
+        },
+        { status: 409 }
       );
     }
 
@@ -85,7 +138,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const scope = await getDefaultScope();
     const boardId = scope?.boardId ?? owner.boardId ?? null;
     const seasonId = scope?.seasonId ?? null;
 
@@ -110,8 +162,18 @@ export async function POST(request: NextRequest) {
       include: getEntryInclude(scope ?? undefined),
     });
 
+    if (scope && typeof prisma.season?.update === "function") {
+      await prisma.season.update({
+        where: { id: scope.seasonId },
+        data: { revision: { increment: 1 } },
+      });
+    }
+
     return NextResponse.json({ entry: serializeEntry(created) }, { status: 201 });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("POST /api/entries failed:", err);
     return NextResponse.json(
       { error: "The Academy scribe spilled ink on your nomination. Please retry." },

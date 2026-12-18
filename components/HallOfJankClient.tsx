@@ -14,6 +14,9 @@ import { DecoDivider, ManaPipBadges, getAwardAccent } from "./Ornaments";
 export function HallOfJankClient() {
   const {
     bootstrap,
+    routes,
+    buildApiUrl,
+    canWrite,
     actorId,
     addToast,
     openNominateModal,
@@ -89,9 +92,10 @@ export function HallOfJankClient() {
   }, [shuffledEntries, selectedOwnerId, selectedColors, search]);
 
   const canManage = (entry: EntryDTO) =>
-    isAdmin ||
-    (Boolean(actorId) &&
-      (actorId === entry.submittedById || actorId === entry.ownerId));
+    canWrite &&
+    (isAdmin ||
+      (Boolean(actorId) &&
+        (actorId === entry.submittedById || actorId === entry.ownerId)));
 
   const startEdit = (entry: EntryDTO) => {
     setEditingId(entry.id);
@@ -104,19 +108,18 @@ export function HallOfJankClient() {
   const saveEdit = async (entryId: string) => {
     setSavingEdit(true);
     try {
-      const res = await fetch(`/api/entries/${encodeURIComponent(entryId)}`, {
+      const res = await fetch(buildApiUrl(`/api/entries/${encodeURIComponent(entryId)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          actorId: actorId ?? undefined,
           ownerId: editOwnerId,
           deckName: editDeckName.trim(),
           tagline: editTagline.trim(),
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
-        addToast(json.error || "Unable to save deck edits.", "error");
+        addToast(json.message || json.error || "Unable to save deck edits.", "error");
         return;
       }
       setEditingId(null);
@@ -132,14 +135,14 @@ export function HallOfJankClient() {
   const executeDelete = async (entryId: string) => {
     setDeletingId(entryId);
     try {
-      const res = await fetch(`/api/entries/${encodeURIComponent(entryId)}`, {
+      const res = await fetch(buildApiUrl(`/api/entries/${encodeURIComponent(entryId)}`), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actorId: actorId ?? undefined }),
+        body: JSON.stringify({}),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
-        addToast(json.error || "Unable to delete this deck.", "error");
+        addToast(json.message || json.error || "Unable to delete this deck.", "error");
         return;
       }
       setConfirmDeleteId(null);
@@ -177,13 +180,15 @@ export function HallOfJankClient() {
             Every deck nominated across the 2026 season. Filter by player or color
             identity, read the Table Talk roasts, or edit your own nominations.
           </p>
-          <button
-            type="button"
-            onClick={() => openNominateModal()}
-            className="bb-btn-primary"
-          >
-            + Nominate a deck
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => openNominateModal()}
+              className="bb-btn-primary"
+            >
+              + Nominate a deck
+            </button>
+          )}
         </div>
       </section>
 
@@ -379,10 +384,10 @@ export function HallOfJankClient() {
             }}
           >
             <AwardHeroBanner
-              sortOrder={selectedAward.sortOrder}
+              sortOrder={selectedAward.artKey ?? selectedAward.sortOrder}
               title={selectedAward.title}
               variant="ceremony"
-              accentHex={getAwardAccent(selectedAward.sortOrder - 1).hex}
+              accentHex={getAwardAccent((selectedAward.artKey ?? selectedAward.sortOrder) - 1).hex}
               style={{ maxWidth: 440, margin: "0 auto" }}
             />
             <div>
@@ -410,11 +415,11 @@ export function HallOfJankClient() {
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                 <Link
-                  href={`/awards/${selectedAward.id}`}
+                  href={routes.award(selectedAward.id)}
                   className="bb-btn-primary"
                   style={{ padding: "9px 16px", fontSize: "0.74rem" }}
                 >
-                  Vote in this round →
+                  {canWrite ? "Vote in this round →" : "View round →"}
                 </Link>
                 {(() => {
                   const stats = totalsByAward[selectedAward.id];
@@ -450,13 +455,15 @@ export function HallOfJankClient() {
             <p style={{ color: "var(--bb-ink-soft)", margin: "6px 0 18px" }}>
               Clear your filters or nominate a fresh commander to add to the Hall of Jank.
             </p>
-            <button
-              type="button"
-              onClick={() => openNominateModal()}
-              className="bb-btn-primary"
-            >
-              + Nominate a deck
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => openNominateModal()}
+                className="bb-btn-primary"
+              >
+                + Nominate a deck
+              </button>
+            )}
           </div>
         ) : (
           <div className="hall-grid">

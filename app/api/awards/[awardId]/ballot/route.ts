@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
 import { getAwardResultsData } from "@/lib/queries";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
 import {
   computeBallotTransition,
   detectSelfVote,
@@ -11,7 +17,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const putBallotSchema = z.object({
-  actorId: z.string().uuid("Select your guest badge before sealing a ballot."),
+  actorId: z.string().uuid("Invalid voter profile ID.").optional(),
   ranks: z.object({
     "1": z.string().uuid().nullable(),
     "2": z.string().uuid().nullable(),
@@ -20,7 +26,7 @@ const putBallotSchema = z.object({
 });
 
 const deleteBallotSchema = z.object({
-  actorId: z.string().uuid("Select your guest badge before unsealing a ballot."),
+  actorId: z.string().uuid("Invalid voter profile ID.").optional(),
   includeUpvotes: z.boolean().optional().default(false),
 });
 
@@ -30,7 +36,18 @@ export async function PUT(
 ) {
   try {
     const { awardId } = await context.params;
-    const body = await request.json();
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+    }
+
     const parsed = putBallotSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -39,11 +56,34 @@ export async function PUT(
       );
     }
 
-    const { actorId, ranks } = parsed.data;
+    const { actorId: claimedActorId, ranks } = parsed.data;
     const validation = validateBallotRanks(ranks);
     if (!validation.ok) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
+
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before sealing a ballot.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor] = await Promise.all([
@@ -54,12 +94,25 @@ export async function PUT(
       if (!award) {
         return { error: "Award category not found.", status: 404 as const };
       }
+      if (
+        scope &&
+        (award.boardId !== scope.boardId || award.seasonId !== scope.seasonId)
+      ) {
+        return { error: "Award category not found.", status: 404 as const };
+      }
       if (!actor) {
         return { error: "Guest profile not found.", status: 404 as const };
       }
+      if (scope && actor.boardId && actor.boardId !== scope.boardId) {
+        return { error: "Guest profile does not belong to this board.", status: 403 as const };
+      }
 
       const previousBallots = await tx.ballot.findMany({
-        where: { awardId, memberId: actorId },
+        where: {
+          awardId,
+          memberId: actorId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
       });
 
       const relevantEntryIds = Array.from(
@@ -72,15 +125,23 @@ export async function PUT(
       const entries =
         relevantEntryIds.length > 0
           ? await tx.entry.findMany({
-              where: { id: { in: relevantEntryIds } },
+              where: {
+                id: { in: relevantEntryIds },
+                ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+              },
             })
           : [];
 
       const entryMap = new Map(entries.map((e) => [e.id, e]));
       for (const id of validation.rankedEntryIds) {
-        if (!entryMap.has(id)) {
+        const entry = entryMap.get(id);
+        if (
+          !entry ||
+          (scope &&
+            (entry.boardId !== scope.boardId || entry.seasonId !== scope.seasonId))
+        ) {
           return {
-            error: "One of the selected nominees no longer exists.",
+            error: "One of the selected nominees does not belong to this season.",
             status: 400 as const,
           };
         }
@@ -89,13 +150,21 @@ export async function PUT(
       const plan = computeBallotTransition(previousBallots, validation.normalized);
 
       const awardScope = {
-        ...(award.boardId ? { boardId: award.boardId } : {}),
-        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+        ...(scope?.boardId ?? award.boardId
+          ? { boardId: scope?.boardId ?? award.boardId }
+          : {}),
+        ...(scope?.seasonId ?? award.seasonId
+          ? { seasonId: scope?.seasonId ?? award.seasonId }
+          : {}),
       };
 
       // Replace voter's Top 3 for this award atomically
       await tx.ballot.deleteMany({
-        where: { awardId, memberId: actorId },
+        where: {
+          awardId,
+          memberId: actorId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
       });
 
       if (plan.toInsert.length > 0) {
@@ -118,6 +187,7 @@ export async function PUT(
             awardId,
             memberId: actorId,
             entryId: { in: plan.entryIdsToRemoveUpvotes },
+            ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
           },
         });
         removedUpvotesCount = deletedUpvotes.count;
@@ -139,6 +209,13 @@ export async function PUT(
               action: ev.action,
             };
           }),
+        });
+      }
+
+      if (scope && typeof tx.season?.update === "function") {
+        await tx.season.update({
+          where: { id: scope.seasonId },
+          data: { revision: { increment: 1 } },
         });
       }
 
@@ -168,15 +245,21 @@ export async function PUT(
       );
     }
 
-    const results = await getAwardResultsData(awardId, actorId);
-    return NextResponse.json({
-      ...results,
-      selfVoted: txResult.selfVoted,
-      removedUpvotesCount: txResult.removedUpvotesCount,
-      isAmendment: txResult.isAmendment,
-      isClear: txResult.isClear,
-    });
+    const results = await getAwardResultsData(awardId, actorId, scope ?? undefined, ctx);
+    return NextResponse.json(
+      {
+        ...results,
+        selfVoted: txResult.selfVoted,
+        removedUpvotesCount: txResult.removedUpvotesCount,
+        isAmendment: txResult.isAmendment,
+        isClear: txResult.isClear,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("PUT /api/awards/[awardId]/ballot failed:", err);
     return NextResponse.json(
       { error: "The teleprompter caught fire while sealing your ballot. Please retry." },
@@ -191,10 +274,17 @@ export async function DELETE(
 ) {
   try {
     const { awardId } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
 
-    let body: unknown;
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
+    let body: unknown = {};
     try {
-      body = await request.json();
+      const text = await request.text();
+      if (text.trim().length > 0) {
+        body = JSON.parse(text);
+      }
     } catch {
       return NextResponse.json(
         { error: "Invalid ballot withdrawal payload." },
@@ -213,7 +303,30 @@ export async function DELETE(
       );
     }
 
-    const { actorId, includeUpvotes } = parsed.data;
+    const { actorId: claimedActorId, includeUpvotes } = parsed.data;
+
+    const sessionMemberId = await getPlayerSession(ctx?.board.id ?? "default", request);
+    if (!sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "PLAYER_SESSION_REQUIRED",
+          message: "Claim your player badge before unsealing a ballot.",
+        },
+        { status: 401 }
+      );
+    }
+    if (claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        {
+          error: "FORBIDDEN_ACTOR_MISMATCH",
+          message: "Submitted actor identity does not match your active player session.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const actorId = sessionMemberId;
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
 
     const txResult = await prisma.$transaction(async (tx) => {
       const [award, actor] = await Promise.all([
@@ -224,13 +337,34 @@ export async function DELETE(
       if (!award) {
         return { error: "Award category not found.", status: 404 as const };
       }
+      if (
+        scope &&
+        (award.boardId !== scope.boardId || award.seasonId !== scope.seasonId)
+      ) {
+        return { error: "Award category not found.", status: 404 as const };
+      }
       if (!actor) {
         return { error: "Guest profile not found.", status: 404 as const };
       }
+      if (scope && actor.boardId && actor.boardId !== scope.boardId) {
+        return { error: "Guest profile does not belong to this board.", status: 403 as const };
+      }
 
       const [existingBallots, existingUpvotes] = await Promise.all([
-        tx.ballot.findMany({ where: { awardId, memberId: actorId } }),
-        tx.upvote.findMany({ where: { awardId, memberId: actorId } }),
+        tx.ballot.findMany({
+          where: {
+            awardId,
+            memberId: actorId,
+            ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+          },
+        }),
+        tx.upvote.findMany({
+          where: {
+            awardId,
+            memberId: actorId,
+            ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+          },
+        }),
       ]);
 
       const upvotesToRemove = includeUpvotes ? existingUpvotes : [];
@@ -250,20 +384,32 @@ export async function DELETE(
       const entryMap = new Map(entries.map((e) => [e.id, e]));
 
       const deletedBallots = await tx.ballot.deleteMany({
-        where: { awardId, memberId: actorId },
+        where: {
+          awardId,
+          memberId: actorId,
+          ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+        },
       });
 
       let removedUpvotes = 0;
       if (includeUpvotes) {
         const deletedUpvotes = await tx.upvote.deleteMany({
-          where: { awardId, memberId: actorId },
+          where: {
+            awardId,
+            memberId: actorId,
+            ...(scope ? { boardId: scope.boardId, seasonId: scope.seasonId } : {}),
+          },
         });
         removedUpvotes = deletedUpvotes.count;
       }
 
       const awardScope = {
-        ...(award.boardId ? { boardId: award.boardId } : {}),
-        ...(award.seasonId ? { seasonId: award.seasonId } : {}),
+        ...(scope?.boardId ?? award.boardId
+          ? { boardId: scope?.boardId ?? award.boardId }
+          : {}),
+        ...(scope?.seasonId ?? award.seasonId
+          ? { seasonId: scope?.seasonId ?? award.seasonId }
+          : {}),
       };
 
       const eventsToCreate = [
@@ -301,6 +447,13 @@ export async function DELETE(
         await tx.voteEvent.createMany({ data: eventsToCreate });
       }
 
+      if (scope && typeof tx.season?.update === "function") {
+        await tx.season.update({
+          where: { id: scope.seasonId },
+          data: { revision: { increment: 1 } },
+        });
+      }
+
       return {
         ok: true as const,
         removedBallots: deletedBallots.count,
@@ -315,7 +468,7 @@ export async function DELETE(
       );
     }
 
-    const results = await getAwardResultsData(awardId, actorId);
+    const results = await getAwardResultsData(awardId, actorId, scope ?? undefined, ctx);
     if (!results) {
       return NextResponse.json(
         { error: "Award category not found." },
@@ -323,13 +476,19 @@ export async function DELETE(
       );
     }
 
-    return NextResponse.json({
-      ...results,
-      unsealed: true,
-      removedBallots: txResult.removedBallots,
-      removedUpvotes: txResult.removedUpvotes,
-    });
+    return NextResponse.json(
+      {
+        ...results,
+        unsealed: true,
+        removedBallots: txResult.removedBallots,
+        removedUpvotes: txResult.removedUpvotes,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("DELETE /api/awards/[awardId]/ballot failed:", err);
     return NextResponse.json(
       {

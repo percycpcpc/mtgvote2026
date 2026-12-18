@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useGala } from "./GalaContext";
 import { CommanderCard3D } from "./CommanderCard3D";
@@ -28,15 +28,24 @@ export function LobbyClient() {
   const {
     bootstrap,
     loading,
+    boardNotFound,
+    routes,
+    canWrite,
+    isSeasonClosed,
     actor,
     openProfilePicker,
     openNominateModal,
     inspectEntry,
   } = useGala();
 
+  const [seasonMenuOpen, setSeasonMenuOpen] = useState(false);
+
   const awards = useMemo(() => bootstrap?.awards ?? [], [bootstrap?.awards]);
   const entries = useMemo(() => bootstrap?.entries ?? [], [bootstrap?.entries]);
   const members = useMemo(() => bootstrap?.members ?? [], [bootstrap?.members]);
+  const seasons = useMemo(() => bootstrap?.seasons ?? [], [bootstrap?.seasons]);
+  const currentSeason = bootstrap?.season ?? null;
+  const currentBoard = bootstrap?.board ?? null;
   const totalsByAward = bootstrap?.totalsByAward ?? {};
   const recentEvents = dedupeDispatchEvents(bootstrap?.recentEvents ?? []);
   const overallLeader = bootstrap?.overallLeader ?? null;
@@ -60,23 +69,29 @@ export function LobbyClient() {
     awards.find((a) => !votedIds.has(a.id)) ?? awards[0] ?? null;
 
   const primaryCta = useMemo(() => {
+    if (isSeasonClosed) {
+      return {
+        label: "View crowned winners →",
+        href: routes.ceremony,
+      };
+    }
     if (allAwardsVoted) {
       return {
         label: "Review votes →",
-        href: "/ceremony",
+        href: routes.ceremony,
       };
     }
     if (votedCount > 0 && nextUnvotedAward) {
       return {
         label: "Continue voting →",
-        href: `/awards/${nextUnvotedAward.id}`,
+        href: routes.award(nextUnvotedAward.id),
       };
     }
     return {
       label: "Start voting →",
-      href: nextUnvotedAward ? `/awards/${nextUnvotedAward.id}` : "#award-plaques",
+      href: nextUnvotedAward ? routes.award(nextUnvotedAward.id) : "#award-plaques",
     };
-  }, [allAwardsVoted, votedCount, nextUnvotedAward]);
+  }, [isSeasonClosed, allAwardsVoted, votedCount, nextUnvotedAward, routes]);
 
   // Pick two standout contenders for the hero VS matchup
   const [vsLeft, vsRight] = useMemo(() => {
@@ -92,20 +107,172 @@ export function LobbyClient() {
     return [null, null];
   }, [overallStandings, entries]);
 
-  const playerCount = members.length || 13;
+  const playerCount = members.length || (routes.isMultiTenant ? 0 : 13);
+
+  if (boardNotFound) {
+    return (
+      <div className="bb-container" style={{ padding: "64px 20px", textAlign: "center" }}>
+        <div
+          className="bb-panel bb-panel--pink"
+          style={{ maxWidth: 480, margin: "0 auto", padding: 32 }}
+        >
+          <h1 className="font-display bb-title-shadow" style={{ marginTop: 0 }}>
+            BOARD NOT FOUND
+          </h1>
+          <p style={{ color: "var(--bb-ink-soft)", marginBottom: 20 }}>
+            That Jankies board or season does not exist.
+          </p>
+          <Link href="/" className="bb-btn-primary">
+            Back to Jankies
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
       {/* SPLIT BRACKET BATTLE HERO */}
       <section className="bb-lobby-hero">
         <div className="bb-container">
+          {routes.isMultiTenant && currentSeason && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 10,
+                marginBottom: 16,
+                position: "relative",
+              }}
+              data-testid="season-switcher-bar"
+            >
+              <span
+                className="font-display"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "6px 12px",
+                  borderRadius: 4,
+                  backgroundColor: "var(--bb-surface-deep)",
+                  border: "1px solid var(--bb-cyan)",
+                  color: "var(--bb-cyan)",
+                  fontSize: "0.74rem",
+                }}
+              >
+                SEASON {currentSeason.number} · {currentSeason.title}
+                {currentSeason.status === "CLOSED" && (
+                  <span style={{ color: "var(--bb-lime)" }}>👑</span>
+                )}
+              </span>
+
+              <div style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  onClick={() => setSeasonMenuOpen((v) => !v)}
+                  className="bb-btn-secondary"
+                  style={{ padding: "6px 12px", fontSize: "0.72rem" }}
+                  aria-expanded={seasonMenuOpen}
+                  data-testid="browse-past-seasons-btn"
+                >
+                  Browse past seasons ({seasons.length}) ▾
+                </button>
+                {seasonMenuOpen && (
+                  <div
+                    role="menu"
+                    style={{
+                      position: "absolute",
+                      top: "calc(100% + 6px)",
+                      left: 0,
+                      zIndex: 30,
+                      minWidth: 240,
+                      padding: 8,
+                      borderRadius: 4,
+                      backgroundColor: "var(--bb-surface-deep)",
+                      border: "2px solid var(--bb-cyan)",
+                      boxShadow: "4px 4px 0 var(--bb-pink)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    {seasons.map((s) => (
+                      <Link
+                        key={s.id}
+                        href={routes.season(s.number)}
+                        onClick={() => setSeasonMenuOpen(false)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          padding: "7px 10px",
+                          borderRadius: 3,
+                          backgroundColor:
+                            s.id === currentSeason.id ? "var(--bb-surface)" : "transparent",
+                          color: "var(--bb-ink)",
+                          fontSize: "0.84rem",
+                          fontWeight: s.id === currentSeason.id ? 700 : 500,
+                        }}
+                      >
+                        <span>
+                          Season {s.number} · {s.title}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: "0.7rem",
+                            fontWeight: 700,
+                            color:
+                              s.status === "CLOSED"
+                                ? "var(--bb-lime)"
+                                : s.status === "OPEN"
+                                  ? "var(--bb-cyan)"
+                                  : "var(--bb-ink-muted)",
+                          }}
+                        >
+                          {s.status}
+                        </span>
+                      </Link>
+                    ))}
+                    <div
+                      style={{
+                        borderTop: "1px solid var(--bb-border-subtle)",
+                        marginTop: 4,
+                        paddingTop: 6,
+                      }}
+                    >
+                      <Link
+                        href={routes.hall}
+                        onClick={() => setSeasonMenuOpen(false)}
+                        style={{
+                          display: "block",
+                          padding: "6px 10px",
+                          color: "var(--bb-lime)",
+                          fontSize: "0.8rem",
+                          fontWeight: 700,
+                        }}
+                      >
+                        🏆 Board Hall of Fame →
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="bb-lobby-hero-grid">
             <div className="bb-lobby-hero-left">
               <div className="bb-hero-status tabular-nums">
                 <span className="bb-hero-status-dot" aria-hidden="true" />
-                <span>LIVE</span>
+                <span>{isSeasonClosed ? "CROWNED" : "LIVE"}</span>
                 <span aria-hidden="true">/</span>
-                <span>COMMANDER CUP</span>
+                <span>
+                  {routes.isMultiTenant && currentSeason
+                    ? `SEASON ${currentSeason.number}`
+                    : "COMMANDER CUP"}
+                </span>
                 <span aria-hidden="true">/</span>
                 <span>{playerCount} PLYR</span>
                 {entries.length > 0 && (
@@ -116,13 +283,20 @@ export function LobbyClient() {
                 )}
               </div>
 
-              <h1 className="bb-hero-h1">
-                THE 2026 <em>JANKIES</em>
-              </h1>
+              {routes.isMultiTenant && currentBoard ? (
+                <h1 className="bb-hero-h1">
+                  {currentBoard.name.toUpperCase()}
+                </h1>
+              ) : (
+                <h1 className="bb-hero-h1">
+                  THE 2026 <em>JANKIES</em>
+                </h1>
+              )}
 
               <p className="bb-hero-tagline">
-                {playerCount} friends. Zero chill. Vote for the funniest, saltiest,
-                most unhinged decks of 2026.
+                {routes.isMultiTenant
+                  ? `${playerCount} ${playerCount === 1 ? "player" : "players"}. Zero chill. Vote for the funniest, saltiest, most unhinged decks in ${currentSeason?.title ?? "this season"}.`
+                  : `${playerCount} friends. Zero chill. Vote for the funniest, saltiest, most unhinged decks of 2026.`}
               </p>
 
               {/* Personal Voting Progress Bar (replaces Salt Meter as hero focus) */}
@@ -203,12 +377,12 @@ export function LobbyClient() {
                   <span>{primaryCta.label}</span>
                 </Link>
 
-                <Link href="/ceremony" className="bb-hero-text-link">
+                <Link href={routes.ceremony} className="bb-hero-text-link">
                   View standings →
                 </Link>
 
-                <Link href="/hall" className="bb-hero-text-link bb-hero-text-link--muted">
-                  Hall of Jank →
+                <Link href={routes.hall} className="bb-hero-text-link bb-hero-text-link--muted">
+                  {routes.isMultiTenant ? "Hall of Fame →" : "Hall of Jank →"}
                 </Link>
               </div>
             </div>
@@ -348,14 +522,16 @@ export function LobbyClient() {
             <h2 className="bb-section-heading" style={{ flex: 1, margin: 0 }}>
               SELECT AWARD ({totalAwards})
             </h2>
-            <button
-              type="button"
-              onClick={() => openNominateModal()}
-              className="bb-btn-secondary"
-              style={{ flexShrink: 0 }}
-            >
-              + Nominate a deck
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => openNominateModal()}
+                className="bb-btn-secondary"
+                style={{ flexShrink: 0 }}
+              >
+                + Nominate a deck
+              </button>
+            )}
           </div>
 
           {loading && awards.length === 0 ? (
@@ -379,13 +555,13 @@ export function LobbyClient() {
                 return (
                   <Link
                     key={award.id}
-                    href={`/awards/${award.id}`}
+                    href={routes.award(award.id)}
                     className="bb-award-card"
                     data-voted={isVoted ? "true" : "false"}
                   >
                     <div className="bb-award-thumb">
                       <AwardHeroBanner
-                        sortOrder={award.sortOrder}
+                        sortOrder={award.artKey ?? award.sortOrder}
                         title={award.title}
                         priority={idx < 3}
                         variant="plaque"
@@ -610,7 +786,7 @@ export function LobbyClient() {
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
                   <Link
-                    href="/ceremony"
+                    href={routes.ceremony}
                     className="bb-btn-primary"
                     style={{ padding: "10px 18px", fontSize: "0.78rem" }}
                   >
@@ -632,7 +808,7 @@ export function LobbyClient() {
                     Inspect deck
                   </button>
                   <Link
-                    href="/hall"
+                    href={routes.hall}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -644,7 +820,7 @@ export function LobbyClient() {
                       fontSize: "0.82rem",
                     }}
                   >
-                    Browse Hall of Jank →
+                    {routes.isMultiTenant ? "Browse Hall of Fame →" : "Browse Hall of Jank →"}
                   </Link>
                 </div>
               </div>
@@ -655,8 +831,8 @@ export function LobbyClient() {
               sealedCount={overallSealedCount}
               revealThreshold={revealThreshold}
               action={
-                <Link href="/hall" className="bb-btn-secondary">
-                  Browse Hall of Jank →
+                <Link href={routes.hall} className="bb-btn-secondary">
+                  {routes.isMultiTenant ? "Browse Hall of Fame →" : "Browse Hall of Jank →"}
                 </Link>
               }
             />
@@ -686,13 +862,15 @@ export function LobbyClient() {
                 Throw the first commander onto the ballot. Just pick a card and
                 its pilot — no full decklists needed.
               </p>
-              <button
-                type="button"
-                onClick={() => openNominateModal()}
-                className="bb-btn-primary"
-              >
-                + Nominate the first deck
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={() => openNominateModal()}
+                  className="bb-btn-primary"
+                >
+                  + Nominate the first deck
+                </button>
+              )}
             </div>
           )}
         </section>

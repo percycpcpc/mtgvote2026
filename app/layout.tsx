@@ -1,9 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import React from "react";
 import "./globals.css";
-import { GalaProvider } from "@/components/GalaContext";
-import { GalaHeader } from "@/components/GalaHeader";
-import { GalaFooter } from "@/components/GalaFooter";
+import { RootShell } from "@/components/RootShell";
 
 export const metadata: Metadata = {
   title: "THE 2026 JANKIES — Bracket Battle Commander Awards",
@@ -28,11 +26,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bb-stage-bg">
-        <GalaProvider>
-          <GalaHeader />
-          <main className="bb-main">{children}</main>
-          <GalaFooter />
-        </GalaProvider>
+        <RootShell>{children}</RootShell>
       </body>
     </html>
   );

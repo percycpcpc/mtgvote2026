@@ -11,10 +11,11 @@ interface AwardBannerProps {
   award: AwardDTO | null;
   awardIndex: number;
   totalAwards: number;
-  prevAwardId: string | null;
-  nextAwardId: string | null;
+  prevAwardHref: string | null;
+  nextAwardHref: string | null;
   revealedCount: number;
   standingsOpen: boolean;
+  canWrite?: boolean;
   onToggleStandings: () => void;
   onNominate: () => void;
 }
@@ -23,20 +24,21 @@ export function AwardBanner({
   award,
   awardIndex,
   totalAwards,
-  prevAwardId,
-  nextAwardId,
+  prevAwardHref,
+  nextAwardHref,
   revealedCount,
   standingsOpen,
+  canWrite = true,
   onToggleStandings,
   onNominate,
 }: AwardBannerProps) {
-  const sortOrder = award?.sortOrder ?? awardIndex ?? 1;
-  const art = getAwardHeroImage(sortOrder);
+  const artSlot = award?.artKey ?? award?.sortOrder ?? awardIndex ?? 1;
+  const art = getAwardHeroImage(artSlot);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
-  }, [sortOrder]);
+  }, [artSlot]);
 
   const formattedIndex = awardIndex > 0 ? String(awardIndex).padStart(2, "0") : "—";
   const formattedTotal = String(totalAwards || 11).padStart(2, "0");
@@ -62,7 +64,7 @@ export function AwardBanner({
             </picture>
           ) : (
             <div className="vote-banner-art-fallback">
-              <AwardCategoryIcon sortOrder={sortOrder} size={108} />
+              <AwardCategoryIcon sortOrder={artSlot} size={108} />
             </div>
           )}
         </div>
@@ -74,18 +76,18 @@ export function AwardBanner({
             </span>
 
             <nav className="vote-banner-pager" aria-label="Switch award category">
-              {prevAwardId && (
+              {prevAwardHref && (
                 <Link
-                  href={`/awards/${prevAwardId}`}
+                  href={prevAwardHref}
                   className="vote-pager-link"
                   aria-label="Previous award"
                 >
                   ← Prev
                 </Link>
               )}
-              {nextAwardId && (
+              {nextAwardHref && (
                 <Link
-                  href={`/awards/${nextAwardId}`}
+                  href={nextAwardHref}
                   className="vote-pager-link"
                   aria-label="Next award"
                 >
@@ -104,13 +106,15 @@ export function AwardBanner({
               <p className="vote-banner-citation">{award.citation}</p>
             )}
             <div className="vote-banner-actions">
-              <button
-                type="button"
-                onClick={onNominate}
-                className="vote-banner-sub-btn"
-              >
-                + Nominate
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={onNominate}
+                  className="vote-banner-sub-btn"
+                >
+                  + Nominate
+                </button>
+              )}
               {revealedCount > 0 && (
                 <button
                   type="button"

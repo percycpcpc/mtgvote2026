@@ -287,6 +287,14 @@ const txMock = {
   },
 };
 
+const sessionState = {
+  memberId: VOTER_1 as string | null,
+};
+
+vi.mock("@/lib/player-auth", () => ({
+  getPlayerSession: vi.fn(async () => sessionState.memberId),
+}));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
@@ -304,6 +312,7 @@ import { DELETE, PUT } from "./route";
 describe("DELETE & PUT /api/awards/[awardId]/ballot", () => {
   beforeEach(() => {
     resetState();
+    sessionState.memberId = VOTER_1;
     vi.clearAllMocks();
   });
 
@@ -475,5 +484,39 @@ describe("DELETE & PUT /api/awards/[awardId]/ballot", () => {
       { params: Promise.resolve({ awardId: "missing" }) }
     );
     expect(missingAwardRes.status).toBe(404);
+  });
+
+  it("rejects unauthenticated requests with 401 and spoofed actorId mismatches with 403", async () => {
+    // Missing player session cookie -> 401
+    sessionState.memberId = null;
+    const unauthRes = await PUT(
+      new NextRequest(`http://localhost/api/awards/${AWARD_1}/ballot`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actorId: VOTER_1,
+          ranks: { "1": ENTRY_1, "2": null, "3": null },
+        }),
+      }),
+      { params: Promise.resolve({ awardId: AWARD_1 }) }
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Session belongs to VOTER_1, but client spoofs actorId = VOTER_2 -> 403
+    sessionState.memberId = VOTER_1;
+    const spoofRes = await PUT(
+      new NextRequest(`http://localhost/api/awards/${AWARD_1}/ballot`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actorId: VOTER_2,
+          ranks: { "1": ENTRY_1, "2": null, "3": null },
+        }),
+      }),
+      { params: Promise.resolve({ awardId: AWARD_1 }) }
+    );
+    expect(spoofRes.status).toBe(403);
+    const spoofJson = await spoofRes.json();
+    expect(spoofJson.error).toBe("FORBIDDEN_ACTOR_MISMATCH");
   });
 });

@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { BoardContextNotFoundError } from "@/lib/board-context";
+import { getPlayerSession } from "@/lib/player-auth";
 import { prisma } from "@/lib/prisma";
-import { ENTRY_INCLUDE, serializeEntry } from "@/lib/serializers";
+import {
+  enforceBoardWriteAccess,
+  resolveRequestBoardSeason,
+} from "@/lib/request-scope";
+import { getEntryInclude, serializeEntry } from "@/lib/serializers";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +29,11 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
     const body = await request.json();
     const parsed = patchEntrySchema.safeParse(body);
     if (!parsed.success) {
@@ -32,28 +43,52 @@ export async function PATCH(
       );
     }
 
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
     const existing = await prisma.entry.findUnique({ where: { id } });
-    if (!existing) {
+    if (
+      !existing ||
+      (scope &&
+        (existing.boardId !== scope.boardId || existing.seasonId !== scope.seasonId))
+    ) {
       return NextResponse.json({ error: "Entry not found." }, { status: 404 });
     }
 
-    const isAdmin = await isAdminAuthenticated();
-    const { actorId, ownerId, deckName, tagline } = parsed.data;
+    const targetBoardId = scope?.boardId ?? existing.boardId ?? undefined;
+    const [isAdmin, sessionMemberId] = await Promise.all([
+      isAdminAuthenticated(targetBoardId),
+      targetBoardId ? getPlayerSession(targetBoardId, request) : Promise.resolve(null),
+    ]);
+
+    const { actorId: claimedActorId, ownerId, deckName, tagline } = parsed.data;
+    if (!isAdmin && claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        { error: "FORBIDDEN_ACTOR_MISMATCH" },
+        { status: 403 }
+      );
+    }
+
     const isOwnerOrSubmitter =
-      Boolean(actorId) &&
-      (actorId === existing.submittedById || actorId === existing.ownerId);
+      Boolean(sessionMemberId) &&
+      (sessionMemberId === existing.submittedById ||
+        sessionMemberId === existing.ownerId);
 
     if (!isAdmin && !isOwnerOrSubmitter) {
       return NextResponse.json(
-        { error: "Only the submitter, deck pilot, or the Committee may edit this dossier." },
+        { error: "Only the submitter, deck pilot, or the board host may edit this deck." },
         { status: 403 }
       );
     }
 
     if (ownerId) {
       const targetOwner = await prisma.member.findUnique({ where: { id: ownerId } });
-      if (!targetOwner) {
-        return NextResponse.json({ error: "Selected owner does not exist." }, { status: 400 });
+      if (
+        !targetOwner ||
+        (targetBoardId && targetOwner.boardId && targetOwner.boardId !== targetBoardId)
+      ) {
+        return NextResponse.json(
+          { error: "Selected pilot does not belong to this board." },
+          { status: 400 }
+        );
       }
     }
 
@@ -64,11 +99,14 @@ export async function PATCH(
         ...(deckName !== undefined ? { deckName } : {}),
         ...(tagline !== undefined ? { tagline } : {}),
       },
-      include: ENTRY_INCLUDE,
+      include: getEntryInclude(scope ?? undefined),
     });
 
     return NextResponse.json({ entry: serializeEntry(updated) });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("PATCH /api/entries/[id] failed:", err);
     return NextResponse.json({ error: "Unable to update entry." }, { status: 500 });
   }
@@ -80,7 +118,12 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    let actorId: string | undefined =
+    const ctx = await resolveRequestBoardSeason(request, { bypassCache: true });
+
+    const writeError = enforceBoardWriteAccess(ctx);
+    if (writeError) return writeError;
+
+    let claimedActorId: string | undefined =
       request.nextUrl.searchParams.get("actorId") ?? undefined;
 
     try {
@@ -88,26 +131,44 @@ export async function DELETE(
       if (text) {
         const parsed = deleteEntrySchema.safeParse(JSON.parse(text));
         if (parsed.success && parsed.data.actorId) {
-          actorId = parsed.data.actorId;
+          claimedActorId = parsed.data.actorId;
         }
       }
     } catch {
       // ignore empty or non-JSON body on DELETE
     }
 
+    const scope = ctx ? { boardId: ctx.board.id, seasonId: ctx.season.id } : null;
     const existing = await prisma.entry.findUnique({ where: { id } });
-    if (!existing) {
+    if (
+      !existing ||
+      (scope &&
+        (existing.boardId !== scope.boardId || existing.seasonId !== scope.seasonId))
+    ) {
       return NextResponse.json({ error: "Entry not found." }, { status: 404 });
     }
 
-    const isAdmin = await isAdminAuthenticated();
+    const targetBoardId = scope?.boardId ?? existing.boardId ?? undefined;
+    const [isAdmin, sessionMemberId] = await Promise.all([
+      isAdminAuthenticated(targetBoardId),
+      targetBoardId ? getPlayerSession(targetBoardId, request) : Promise.resolve(null),
+    ]);
+
+    if (!isAdmin && claimedActorId && claimedActorId !== sessionMemberId) {
+      return NextResponse.json(
+        { error: "FORBIDDEN_ACTOR_MISMATCH" },
+        { status: 403 }
+      );
+    }
+
     const isOwnerOrSubmitter =
-      Boolean(actorId) &&
-      (actorId === existing.submittedById || actorId === existing.ownerId);
+      Boolean(sessionMemberId) &&
+      (sessionMemberId === existing.submittedById ||
+        sessionMemberId === existing.ownerId);
 
     if (!isAdmin && !isOwnerOrSubmitter) {
       return NextResponse.json(
-        { error: "Only the submitter, deck pilot, or the Committee may strike this deck." },
+        { error: "Only the submitter, deck pilot, or the board host may remove this deck." },
         { status: 403 }
       );
     }
@@ -115,6 +176,9 @@ export async function DELETE(
     await prisma.entry.delete({ where: { id } });
     return NextResponse.json({ deleted: true, id });
   } catch (err) {
+    if (err instanceof BoardContextNotFoundError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 404 });
+    }
     console.error("DELETE /api/entries/[id] failed:", err);
     return NextResponse.json({ error: "Unable to delete entry." }, { status: 500 });
   }

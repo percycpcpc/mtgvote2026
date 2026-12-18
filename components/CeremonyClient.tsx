@@ -37,7 +37,15 @@ interface UnifiedStanding {
 }
 
 export function CeremonyClient() {
-  const { actorId, bootstrap, inspectEntry, openNominateModal } = useGala();
+  const {
+    bootstrap,
+    routes,
+    buildApiUrl,
+    canWrite,
+    isSeasonClosed,
+    inspectEntry,
+    openNominateModal,
+  } = useGala();
   const [data, setData] = useState<CeremonyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>("overall");
@@ -46,9 +54,7 @@ export function CeremonyClient() {
 
   const fetchCeremony = useCallback(async () => {
     try {
-      const url = actorId
-        ? `/api/ceremony?viewerId=${encodeURIComponent(actorId)}`
-        : "/api/ceremony";
+      const url = buildApiUrl("/api/ceremony");
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return;
       const json = (await res.json()) as CeremonyResponse;
@@ -58,20 +64,29 @@ export function CeremonyClient() {
     } finally {
       setLoading(false);
     }
-  }, [actorId]);
+  }, [buildApiUrl]);
 
   useEffect(() => {
     void fetchCeremony();
   }, [fetchCeremony]);
 
+  const seasonClosed =
+    data?.seasonStatus === "CLOSED" ||
+    Boolean(data?.isSnapshot) ||
+    isSeasonClosed;
+  const effectiveCanWrite =
+    data?.writeAccess !== undefined ? data.writeAccess.canWrite : canWrite;
+
+  // Stop polling once season is closed & crowned or board is read-only
   useEffect(() => {
+    if (seasonClosed || !effectiveCanWrite) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         void fetchCeremony();
       }
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [fetchCeremony]);
+  }, [fetchCeremony, seasonClosed, effectiveCanWrite]);
 
   const activeBoard = useMemo(() => {
     if (!data || activeTab === "overall") return null;
@@ -177,8 +192,67 @@ export function CeremonyClient() {
           ? "REVEAL THE WINNER →"
           : "ALL WINNERS REVEALED ✓";
 
+  const formattedClosedDate = useMemo(() => {
+    const raw = data?.closedAt ?? bootstrap?.season?.closedAt ?? null;
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  }, [data?.closedAt, bootstrap?.season?.closedAt]);
+
   return (
     <div>
+      {seasonClosed && (
+        <div
+          role="status"
+          data-testid="crowned-banner"
+          style={{
+            backgroundColor: "#142b24",
+            borderBottom: "2px solid var(--bb-lime)",
+            padding: "12px 0",
+          }}
+        >
+          <div
+            className="bb-container"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span
+                className="font-display"
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 2,
+                  backgroundColor: "var(--bb-lime)",
+                  color: "var(--bb-ink-dark)",
+                  fontSize: "0.78rem",
+                }}
+              >
+                👑 Crowned{formattedClosedDate ? ` · ${formattedClosedDate}` : ""}
+              </span>
+              <span style={{ color: "var(--bb-ink)", fontSize: "0.88rem", fontWeight: 600 }}>
+                {data?.seasonTitle ?? bootstrap?.season?.title ?? "Season Final"} — Permanent Official Snapshot
+              </span>
+            </div>
+            <Link
+              href={routes.hall}
+              style={{ color: "var(--bb-cyan)", fontWeight: 700, fontSize: "0.84rem" }}
+            >
+              {routes.isMultiTenant ? "Board Hall of Fame →" : "Hall of Jank →"}
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* TOP BAR + CATEGORY TABS */}
       <div
         style={{
@@ -208,8 +282,10 @@ export function CeremonyClient() {
                 color: "var(--bb-ink-soft)",
               }}
             >
-              <span style={{ color: "var(--bb-lime)", marginRight: 6 }}>●</span>
-              LIVE STANDINGS ·{" "}
+              <span style={{ color: "var(--bb-lime)", marginRight: 6 }}>
+                {seasonClosed ? "👑" : "●"}
+              </span>
+              {seasonClosed ? "OFFICIAL CROWNED RESULTS · " : "LIVE STANDINGS · "}
               <strong style={{ color: "var(--bb-cyan)" }}>
                 {data?.activeVoters ?? 0} / {data?.totalMembers ?? 0}
               </strong>{" "}
@@ -229,12 +305,14 @@ export function CeremonyClient() {
               >
                 {revealMode ? "REVEAL MODE: ON" : "DRAMATIC REVEAL"}
               </button>
-              {activeBoard &&
+              {!seasonClosed &&
+                effectiveCanWrite &&
+                activeBoard &&
                 (activeBoardViewerSealed ? (
                   <>
                     <span className="badge-sealed">✓ SEALED</span>
                     <Link
-                      href={`/awards/${activeBoard.award.id}?unseal=1`}
+                      href={`${routes.award(activeBoard.award.id)}?unseal=1`}
                       className="btn-unseal-arcade"
                       style={{ padding: "6px 12px", fontSize: "0.7rem" }}
                     >
@@ -243,7 +321,7 @@ export function CeremonyClient() {
                   </>
                 ) : (
                   <Link
-                    href={`/awards/${activeBoard.award.id}`}
+                    href={routes.award(activeBoard.award.id)}
                     className="bb-btn-secondary"
                     style={{ padding: "6px 12px", fontSize: "0.7rem" }}
                   >
@@ -296,11 +374,11 @@ export function CeremonyClient() {
           <div style={{ textAlign: "center", marginBottom: 26 }}>
             {activeBoard ? (
               <AwardHeroBanner
-                sortOrder={activeBoard.award.sortOrder}
+                sortOrder={activeBoard.award.artKey ?? activeBoard.award.sortOrder}
                 title={activeBoard.award.title}
                 priority
                 variant="ceremony"
-                accentHex={getAwardAccent(activeBoard.award.sortOrder - 1).hex}
+                accentHex={getAwardAccent((activeBoard.award.artKey ?? activeBoard.award.sortOrder) - 1).hex}
               />
             ) : (
               <div style={{ marginBottom: 8 }}>
@@ -352,7 +430,21 @@ export function CeremonyClient() {
               TALLYING THE BRACKET...
             </div>
           ) : unifiedStandings.length === 0 ? (
-            totalEntries === 0 ? (
+            seasonClosed ? (
+              <div
+                className="bb-panel bb-panel--cyan"
+                style={{ maxWidth: 540, margin: "0 auto", padding: 28, textAlign: "center" }}
+                data-testid="closed-no-winner"
+              >
+                <h2 className="font-display" style={{ marginTop: 0, color: "var(--bb-cyan)" }}>
+                  NO WINNER
+                </h2>
+                <p style={{ color: "var(--bb-ink-soft)", margin: "8px 0 0" }}>
+                  No nominee reached the {revealThreshold}-distinct-supporter threshold in
+                  this category before the season closed.
+                </p>
+              </div>
+            ) : totalEntries === 0 ? (
               <div
                 className="bb-panel bb-panel--pink"
                 style={{ maxWidth: 520, margin: "0 auto", padding: 28, textAlign: "center" }}
@@ -364,46 +456,50 @@ export function CeremonyClient() {
                   No commanders have been nominated yet. Throw a deck on the ballot to
                   start the chaos!
                 </p>
-                <button
-                  type="button"
-                  onClick={() => openNominateModal(() => void fetchCeremony())}
-                  className="bb-btn-primary"
-                >
-                  + Nominate a deck
-                </button>
+                {effectiveCanWrite && (
+                  <button
+                    type="button"
+                    onClick={() => openNominateModal(() => void fetchCeremony())}
+                    className="bb-btn-primary"
+                  >
+                    + Nominate a deck
+                  </button>
+                )}
               </div>
             ) : (
               <SealedEnvelopeState
                 sealedCount={activeSealedCount}
                 revealThreshold={revealThreshold}
                 action={
-                  activeBoard ? (
-                    activeBoardViewerSealed ? (
-                      <Link
-                        href={`/awards/${activeBoard.award.id}?unseal=1`}
-                        className="btn-unseal-arcade"
-                        style={{ padding: "10px 18px" }}
-                      >
-                        🔓 Unseal or edit your ballot →
-                      </Link>
+                  effectiveCanWrite ? (
+                    activeBoard ? (
+                      activeBoardViewerSealed ? (
+                        <Link
+                          href={`${routes.award(activeBoard.award.id)}?unseal=1`}
+                          className="btn-unseal-arcade"
+                          style={{ padding: "10px 18px" }}
+                        >
+                          🔓 Unseal or edit your ballot →
+                        </Link>
+                      ) : (
+                        <Link
+                          href={routes.award(activeBoard.award.id)}
+                          className="bb-btn-primary"
+                          style={{ padding: "10px 18px" }}
+                        >
+                          Vote in this category →
+                        </Link>
+                      )
                     ) : (
                       <Link
-                        href={`/awards/${activeBoard.award.id}`}
+                        href={routes.lobby}
                         className="bb-btn-primary"
                         style={{ padding: "10px 18px" }}
                       >
-                        Vote in this category →
+                        Cast your ballots →
                       </Link>
                     )
-                  ) : (
-                    <Link
-                      href="/"
-                      className="bb-btn-primary"
-                      style={{ padding: "10px 18px" }}
-                    >
-                      Cast your ballots →
-                    </Link>
-                  )
+                  ) : null
                 }
               />
             )
@@ -620,7 +716,13 @@ export function CeremonyClient() {
             />
           </div>
 
-          <DecoDivider label="OPEN VOTING — LIVE POLLING EVERY 6 SECONDS" />
+          <DecoDivider
+            label={
+              seasonClosed
+                ? "OFFICIAL ARCHIVED RESULTS · PERMANENT SNAPSHOT"
+                : "OPEN VOTING — LIVE POLLING EVERY 6 SECONDS"
+            }
+          />
         </div>
       )}
     </div>

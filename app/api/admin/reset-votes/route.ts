@@ -12,6 +12,19 @@ const resetSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.ALLOW_LEGACY_RESET !== "true"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Legacy global vote reset is disabled in production. Close the season and start a new season instead.",
+        },
+        { status: 410 }
+      );
+    }
+
     if (!(await isAdminAuthenticated())) {
       return NextResponse.json(
         { error: "Committee Vault authentication required." },

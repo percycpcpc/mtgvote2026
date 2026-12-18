@@ -148,14 +148,17 @@ export async function seedDemoRoster(force = false) {
     return;
   }
 
-  const demoMember = await prisma.member.upsert({
+  let demoMember = await prisma.member.findFirst({
     where: { name: "Demo Guest" },
-    update: {},
-    create: {
-      name: "Demo Guest",
-      color: "#f2d675",
-    },
   });
+  if (!demoMember) {
+    demoMember = await prisma.member.create({
+      data: {
+        name: "Demo Guest",
+        color: "#f2d675",
+      },
+    });
+  }
 
   let inserted = 0;
   const refreshedAt = new Date();

@@ -6,7 +6,7 @@ export const DECK_COMMENT_MAX_LENGTH = 500;
 export const DECK_COMMENT_DUPLICATE_WINDOW_MS = 60_000;
 
 export const createDeckCommentSchema = z.object({
-  actorId: z.string().uuid("Valid voter profile required."),
+  actorId: z.string().uuid("Valid voter profile required.").optional(),
   kind: z.enum(DECK_COMMENT_KINDS, {
     errorMap: () => ({ message: "Choose comment, funny moment, or memorable moment." }),
   }),

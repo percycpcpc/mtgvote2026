@@ -10,6 +10,8 @@ export interface AwardDTO {
   title: string;
   citation: string;
   sortOrder: number;
+  templateKey?: string | null;
+  artKey?: number | null;
   createdAt: string;
 }
 
@@ -152,6 +154,35 @@ export interface AwardTotalsDTO {
   } | null;
 }
 
+export interface BoardSummaryDTO {
+  id: string;
+  slug: string;
+  name: string;
+  visibility: string;
+  joinMode: string;
+  isDefault: boolean;
+}
+
+export interface SeasonSummaryDTO {
+  id: string;
+  number: number;
+  title: string;
+  status: "DRAFT" | "OPEN" | "CLOSED" | string;
+  openedAt: string | null;
+  closedAt: string | null;
+  revision: number;
+}
+
+export interface WriteAccessDTO {
+  canWrite: boolean;
+  reason?: "BOARD_READ_ONLY" | "SEASON_CLOSED" | "TRIAL_EXPIRED";
+  effectiveStatus: "active" | "trialing" | "past_due" | "canceled" | "expired";
+  source?: string;
+  trialEndsAt?: string | null;
+  paidThrough?: string | null;
+  cancelAtPeriodEnd?: boolean;
+}
+
 export interface BootstrapResponse {
   members: MemberDTO[];
   awards: AwardDTO[];
@@ -165,6 +196,12 @@ export interface BootstrapResponse {
   viewerVotedAwardIds: string[];
   totalEnvelopesSealed: number;
   isAdmin: boolean;
+  viewerMemberId?: string | null;
+  claimedMemberIds?: string[];
+  board?: BoardSummaryDTO | null;
+  season?: SeasonSummaryDTO | null;
+  seasons?: SeasonSummaryDTO[];
+  writeAccess?: WriteAccessDTO;
 }
 
 export interface AwardResultsResponse {
@@ -180,6 +217,9 @@ export interface AwardResultsResponse {
   recentEvents: VoteEventDTO[];
   viewerBallot: BallotRanks;
   viewerUpvotedEntryIds: string[];
+  seasonStatus?: string;
+  closedAt?: string | null;
+  writeAccess?: WriteAccessDTO;
 }
 
 export interface CeremonyAwardBoard {
@@ -189,6 +229,7 @@ export interface CeremonyAwardBoard {
   voterCount: number;
   totalPoints: number;
   viewerVoted?: boolean;
+  winner?: AwardStandingDTO | null;
 }
 
 export interface CeremonyResponse {
@@ -201,6 +242,44 @@ export interface CeremonyResponse {
   totalMembers: number;
   activeVoters: number;
   totalEnvelopesSealed: number;
+  seasonStatus?: string;
+  closedAt?: string | null;
+  isSnapshot?: boolean;
+  seasonNumber?: number;
+  seasonTitle?: string;
+  boardName?: string;
+  boardSlug?: string;
+  writeAccess?: WriteAccessDTO;
+}
+
+export interface SeasonSnapshotAwardDTO {
+  award: AwardDTO;
+  standings: AwardStandingDTO[];
+  podium: AwardStandingDTO[];
+  winner: AwardStandingDTO | null;
+  sealedCount: number;
+  voterCount: number;
+  totalPoints: number;
+}
+
+export interface SeasonSnapshotDTO {
+  version: number;
+  rulesVersion: number;
+  boardId: string;
+  boardSlug: string;
+  boardName: string;
+  seasonId: string;
+  seasonNumber: number;
+  seasonTitle: string;
+  closedAt: string;
+  revealThreshold: number;
+  totalMembers: number;
+  activeVoters: number;
+  totalEntries: number;
+  totalEnvelopesSealed: number;
+  overallStandings: OverallStandingDTO[];
+  overallSealedCount: number;
+  awards: SeasonSnapshotAwardDTO[];
 }
 
 export interface ScryfallSuggestion {

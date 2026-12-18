@@ -243,11 +243,12 @@ model StripeEvent {
 }
 
 model Member {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   boardId   String?
-  name      String   @unique
+  name      String
   color     String
-  createdAt DateTime @default(now())
+  retiredAt DateTime?
+  createdAt DateTime  @default(now())
 
   board            Board?          @relation(fields: [boardId], references: [id], onDelete: Cascade)
   seasonMembers    SeasonMember[]
@@ -261,6 +262,7 @@ model Member {
   events           VoteEvent[]
   deckComments     DeckComment[]
 
+  @@unique([boardId, name])
   @@index([boardId])
 }
 
@@ -270,7 +272,7 @@ model Award {
   seasonId    String?
   title       String
   citation    String
-  sortOrder   Int      @unique
+  sortOrder   Int
   templateKey String?
   artKey      Int?
   createdAt   DateTime @default(now())
@@ -282,8 +284,8 @@ model Award {
   voteEvents   VoteEvent[]
   awardWinners AwardWinner[]
 
+  @@unique([boardId, seasonId, sortOrder])
   @@index([boardId, seasonId])
-  @@index([boardId, seasonId, sortOrder])
 }
 
 model Entry {

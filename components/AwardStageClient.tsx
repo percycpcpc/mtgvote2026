@@ -40,6 +40,11 @@ export function AwardStageClient({
 }) {
   const {
     bootstrap,
+    routes,
+    buildApiUrl,
+    canWrite,
+    writeAccess,
+    isSeasonClosed,
     actorId,
     actor,
     addToast,
@@ -95,9 +100,7 @@ export function AwardStageClient({
     async (syncDraft = false) => {
       const seq = ++fetchSeqRef.current;
       try {
-        const url = actorId
-          ? `/api/awards/${encodeURIComponent(awardId)}/results?viewerId=${encodeURIComponent(actorId)}`
-          : `/api/awards/${encodeURIComponent(awardId)}/results`;
+        const url = buildApiUrl(`/api/awards/${encodeURIComponent(awardId)}/results`);
         const res = await fetch(url, { cache: "no-store" });
         if (seq !== fetchSeqRef.current) return;
         if (res.status === 404) {
@@ -120,7 +123,7 @@ export function AwardStageClient({
         }
       }
     },
-    [awardId, actorId]
+    [awardId, buildApiUrl]
   );
 
   useEffect(() => {
@@ -212,14 +215,23 @@ export function AwardStageClient({
     };
   }, [unsealConfirmOpen, withdrawingBallot]);
 
+  const effectiveCanWrite =
+    data?.writeAccess !== undefined ? data.writeAccess.canWrite : canWrite;
+  const effectiveReadOnlyReason =
+    data?.writeAccess?.reason ??
+    writeAccess?.reason ??
+    (data?.seasonStatus === "CLOSED" || isSeasonClosed ? "SEASON_CLOSED" : null);
+  const isReadOnly = !effectiveCanWrite;
+
   useEffect(() => {
+    if (isReadOnly) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) {
         void fetchResults(false);
       }
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [fetchResults]);
+  }, [fetchResults, isReadOnly]);
 
   const allEntries = useMemo(() => data?.entries ?? [], [data?.entries]);
   const standings = useMemo(() => data?.standings ?? [], [data?.standings]);
@@ -358,22 +370,23 @@ export function AwardStageClient({
 
       try {
         const res = await fetch(
-          `/api/awards/${encodeURIComponent(awardId)}/upvote`,
+          buildApiUrl(`/api/awards/${encodeURIComponent(awardId)}/upvote`),
           {
             method,
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ actorId, entryId }),
+            body: JSON.stringify({ entryId }),
           }
         );
         const json = (await res.json()) as AwardResultsResponse & {
           error?: string;
+          message?: string;
           selfVoted?: boolean;
           newlyCreated?: boolean;
         };
 
         if (!res.ok) {
           if (prevData) setData(prevData);
-          const msg = json.error || "Unable to update Table Salt vote.";
+          const msg = json.message || json.error || "Unable to update Table Salt vote.";
           setBallotError(msg);
           addToast(
             msg,
@@ -406,12 +419,12 @@ export function AwardStageClient({
         setUpvotingIds((prev) => ({ ...prev, [entryId]: false }));
       }
     },
-    [actorId, awardId, data, addToast, refreshBootstrap]
+    [actorId, awardId, buildApiUrl, data, addToast, refreshBootstrap]
   );
 
   const handleTogglePick = useCallback(
     (entry: EntryDTO) => {
-      if (isLockedSavedView) return;
+      if (isLockedSavedView || isReadOnly) return;
       const label = formatDeckDisplayName(entry.deckName, entry.commanderName);
       const res = toggleRankPick(draft, effectiveSaltedIds, entry.id, label);
 
@@ -449,6 +462,7 @@ export function AwardStageClient({
     },
     [
       isLockedSavedView,
+      isReadOnly,
       draft,
       effectiveSaltedIds,
       actorId,
@@ -460,7 +474,7 @@ export function AwardStageClient({
 
   const handleSaltChange = useCallback(
     async (entryId: string | null, mode: "dropdown" | "toggle") => {
-      if (isLockedSavedView) return;
+      if (isLockedSavedView || isReadOnly) return;
       const targetEntry = entryId ? entryById.get(entryId) ?? null : null;
       const label = targetEntry
         ? formatDeckDisplayName(targetEntry.deckName, targetEntry.commanderName)
@@ -534,6 +548,7 @@ export function AwardStageClient({
     },
     [
       isLockedSavedView,
+      isReadOnly,
       entryById,
       draft,
       effectiveSaltedIds,
@@ -585,6 +600,7 @@ export function AwardStageClient({
   const handleSaveBallot = async (
     event?: React.MouseEvent<HTMLButtonElement>
   ) => {
+    if (isReadOnly) return;
     if (isLockedSavedView) {
       handleEnterEditSealed();
       return;
@@ -617,12 +633,11 @@ export function AwardStageClient({
 
     try {
       const res = await fetch(
-        `/api/awards/${encodeURIComponent(awardId)}/ballot`,
+        buildApiUrl(`/api/awards/${encodeURIComponent(awardId)}/ballot`),
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            actorId,
             ranks: draft,
           }),
         }
@@ -630,6 +645,7 @@ export function AwardStageClient({
 
       let json: (AwardResultsResponse & {
         error?: string;
+        message?: string;
         selfVoted?: boolean;
         removedUpvotesCount?: number;
         isAmendment?: boolean;
@@ -642,7 +658,7 @@ export function AwardStageClient({
       }
 
       if (!res.ok || !json) {
-        const errMsg = json?.error || COPY.networkRetryError;
+        const errMsg = json?.message || json?.error || COPY.networkRetryError;
         setBallotError(errMsg);
         addToast(errMsg, "error", "Could Not Save");
         return;
@@ -659,11 +675,11 @@ export function AwardStageClient({
       for (const saltEntryId of saltsToApply) {
         try {
           const upRes = await fetch(
-            `/api/awards/${encodeURIComponent(awardId)}/upvote`,
+            buildApiUrl(`/api/awards/${encodeURIComponent(awardId)}/upvote`),
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ actorId, entryId: saltEntryId }),
+              body: JSON.stringify({ entryId: saltEntryId }),
             }
           );
           if (upRes.ok) {
@@ -736,12 +752,11 @@ export function AwardStageClient({
 
     try {
       const res = await fetch(
-        `/api/awards/${encodeURIComponent(awardId)}/ballot`,
+        buildApiUrl(`/api/awards/${encodeURIComponent(awardId)}/ballot`),
         {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            actorId,
             includeUpvotes: includeUpvotesOnWithdraw,
           }),
         }
@@ -749,6 +764,7 @@ export function AwardStageClient({
 
       const json = (await res.json()) as AwardResultsResponse & {
         error?: string;
+        message?: string;
         unsealed?: boolean;
         removedBallots?: number;
         removedUpvotes?: number;
@@ -757,7 +773,7 @@ export function AwardStageClient({
       if (!res.ok) {
         setSavedBallot(prevSaved);
         if (prevData) setData(prevData);
-        const msg = json.error || COPY.networkRetryError;
+        const msg = json.message || json.error || COPY.networkRetryError;
         setBallotError(msg);
         addToast(msg, "error");
         return;
@@ -827,7 +843,7 @@ export function AwardStageClient({
           <p style={{ color: "var(--bb-ink-soft)" }}>
             No award matches this category ID.
           </p>
-          <Link href="/" className="bb-btn-primary">
+          <Link href={routes.lobby} className="bb-btn-primary">
             Back to awards
           </Link>
         </div>
@@ -855,10 +871,11 @@ export function AwardStageClient({
         award={data?.award ?? null}
         awardIndex={data?.awardIndex ?? 0}
         totalAwards={totalAwards}
-        prevAwardId={data?.prevAwardId ?? null}
-        nextAwardId={data?.nextAwardId ?? null}
+        prevAwardHref={data?.prevAwardId ? routes.award(data.prevAwardId) : null}
+        nextAwardHref={data?.nextAwardId ? routes.award(data.nextAwardId) : null}
         revealedCount={standings.length}
         standingsOpen={standingsOpen}
+        canWrite={effectiveCanWrite}
         onToggleStandings={handleToggleStandings}
         onNominate={() => openNominateModal(() => void fetchResults(false))}
       />
@@ -896,13 +913,15 @@ export function AwardStageClient({
               No decks have been nominated yet. Throw the first commander onto the
               ballot to kick off voting.
             </p>
-            <button
-              type="button"
-              onClick={() => openNominateModal(() => void fetchResults(false))}
-              className="bb-btn-primary"
-            >
-              + Nominate the first deck
-            </button>
+            {effectiveCanWrite && (
+              <button
+                type="button"
+                onClick={() => openNominateModal(() => void fetchResults(false))}
+                className="bb-btn-primary"
+              >
+                + Nominate the first deck
+              </button>
+            )}
           </div>
         ) : (
           <div className="vote-stage-split">
@@ -972,7 +991,7 @@ export function AwardStageClient({
                         isOwnDeck={isOwnDeck}
                         revealed={revealed}
                         commentCount={commentCount}
-                        locked={isLockedSavedView}
+                        locked={isLockedSavedView || isReadOnly}
                         saltBusy={Boolean(upvotingIds[entry.id])}
                         onTogglePick={handleTogglePick}
                         onToggleSalt={(item) =>
@@ -1037,6 +1056,8 @@ export function AwardStageClient({
               queuedSaltIds={queuedSaltAdds}
               hadSavedBallot={hadSavedBallot}
               isLockedSavedView={isLockedSavedView}
+              readOnly={isReadOnly}
+              readOnlyReason={effectiveReadOnlyReason}
               isEditingSealed={isEditingSealed}
               isDirty={isDirty}
               savingBallot={savingBallot}
